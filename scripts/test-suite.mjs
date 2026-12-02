@@ -22,6 +22,14 @@ try{
   await writeFile(second,`[协作]\n# 注释\n// 注释\n; 注释\n\necho "校验" ${'x'.repeat(220)} 末尾词\n`);
   await writeFile(source,'[设备信息]\r\necho "设备状态"\r\n\r\n[接口]\r\necho "检查"\r\n');
   await writeFile(path.join(profile,'session.json'),JSON.stringify({paths:[source],active:source}));
+  const scheduleFile=path.join(profile,'schedules.json');
+  await writeFile(scheduleFile,JSON.stringify({
+    version:2,groups:[{id:'bench',name:'台架'}],
+    jobs:[
+      {id:'inspection',name:'设备巡检',commands:['echo inspection'],periodMs:5000,groupId:'bench'},
+      {id:'verification',name:'夹具校验',commands:['echo verification'],periodMs:30000},
+    ],
+  }));
   const env={...process.env};
   delete env.ELECTRON_RUN_AS_NODE;
   desktop=await electron.launch({
@@ -172,6 +180,145 @@ try{
   await header.getByRole('button',{name:'保存',exact:true}).click();
   await page.locator('#dirtyDot').waitFor({state:'hidden'});
   assert.match(await readFile(second,'utf8'),/^echo added\n/);
+
+  const schedules=page.locator('#schedulesDialog');
+  const openSchedules=()=>header.getByRole('button',{name:'定时发送',exact:true}).click();
+  const scheduleCommands=schedules.locator('#scheduleCommands');
+  const editScheduleName=schedules.getByRole('textbox',{name:'任务名称'});
+  const editorPickButton=schedules.getByRole('button',{name:'去编辑区框选 →'});
+  const banner=page.locator('#editorPickBanner');
+  const checklist=schedules.locator('#scheduleFilePicker');
+  const chooseFromFile=schedules.getByRole('button',{name:'从文件勾选 ▾'});
+  const bench=schedules.getByRole('region',{name:'台架',exact:true});
+  const ungrouped=schedules.getByRole('region',{name:'未分组',exact:true});
+  await openSchedules();
+  await schedules.waitFor();
+  await assertBackground(schedules.locator('.schedule-sidebar'),'--sheet-sub');
+  await assertBackground(bench,'--sheet');
+  const fold=bench.locator('.schedule-group-fold');
+  const job=bench.getByRole('button',{name:'编辑 设备巡检'});
+  await job.waitFor();
+  await fold.click();
+  assert.equal(await fold.getAttribute('aria-expanded'),'false');
+  assert.equal(await job.isHidden(),true);
+  await fold.click();
+  assert.equal(await fold.getAttribute('aria-expanded'),'true');
+  await job.waitFor();
+  await bench.getByRole('button',{name:'全开',exact:true}).click();
+  await schedules.getByRole('alert').filter({hasText:'设备巡检'}).waitFor();
+  assert.equal(await bench.getByRole('button',{name:'全停',exact:true}).isDisabled(),true);
+  await schedules.getByRole('button',{name:'新建分组'}).click();
+  await schedules.getByRole('textbox',{name:'组名'}).fill('临时分组');
+  await schedules.getByRole('button',{name:'保存组名'}).click();
+  const tempGroup=schedules.getByRole('region',{name:'临时分组',exact:true});
+  await tempGroup.getByRole('button',{name:'临时分组：更多操作'}).click();
+  await tempGroup.getByRole('button',{name:'重命名分组 临时分组'}).click();
+  await schedules.getByRole('textbox',{name:'组名'}).fill('待删除分组');
+  await schedules.getByRole('button',{name:'保存组名'}).click();
+  const renamed=schedules.getByRole('region',{name:'待删除分组',exact:true});
+  await renamed.getByRole('button',{name:'待删除分组：更多操作'}).click();
+  await renamed.getByRole('button',{name:'删除分组',exact:true}).click();
+  await schedules.getByRole('button',{name:'删除组',exact:true}).click();
+  await renamed.waitFor({state:'detached'});
+  const moveJob=ungrouped.getByRole('button',{name:'移动 夹具校验'});
+  await moveJob.hover();
+  await moveJob.dragTo(fold);
+  const moved=bench.getByRole('button',{name:'移动 夹具校验'});
+  await moved.waitFor();
+  await moved.press('Alt+ArrowUp');
+  await page.waitForFunction(()=>document.querySelector('.schedule-group[data-group="bench"] .schedule-job')?.dataset.job==='verification');
+
+  await job.click();
+  await editScheduleName.fill('保留的巡检草稿');
+  await scheduleCommands.fill('# 草稿\necho draft\n');
+  assert.equal(await schedules.locator('#scheduleCommandCount').textContent(),'1 条有效');
+  await chooseFromFile.click();
+  const fileSelect=checklist.getByRole('combobox');
+  assert.deepEqual(await fileSelect.locator('option').allTextContents(),['台架巡检.txt','校验清单.txt']);
+  await fileSelect.selectOption({label:'台架巡检.txt'});
+  const scene=checklist.getByRole('checkbox',{name:/设备信息/});
+  const statusCommand=checklist.getByRole('checkbox',{name:'echo "设备状态"'});
+  await scene.check();
+  assert.equal(await statusCommand.isChecked(),true);
+  await scene.uncheck();
+  assert.equal(await statusCommand.isChecked(),false);
+  await statusCommand.check();
+  assert.equal(await scene.isChecked(),true);
+  assert.equal(await checklist.locator('#schedulePickCount').textContent(),'已勾 1 条');
+  await checklist.getByRole('button',{name:'追加到任务'}).click();
+  assert.equal(await scheduleCommands.inputValue(),'# 草稿\necho draft\necho "设备状态"');
+  await chooseFromFile.click();
+  await fileSelect.selectOption({label:'台架巡检.txt'});
+  await checklist.getByRole('checkbox',{name:/接口/}).check();
+  await checklist.getByRole('button',{name:'替换任务指令'}).click();
+  assert.equal(await scheduleCommands.inputValue(),'echo "检查"');
+
+  await schedules.getByRole('button',{name:'指定时间'}).click();
+  await schedules.getByRole('button',{name:'30 分钟后'}).click();
+  const date=schedules.locator('#scheduleDate'),clock=schedules.locator('#scheduleTime');
+  const originalDate=await date.inputValue(),originalTime=await clock.inputValue();
+  await schedules.locator('#scheduleOptions summary').click();
+  const options=schedules.locator('.schedule-options-panel');
+  assert.ok((await options.boundingBox()).y+(await options.boundingBox()).height<(await schedules.locator('#scheduleOptions summary').boundingBox()).y);
+  await options.getByRole('checkbox',{name:'每条指令后回车'}).uncheck();
+  await options.getByRole('spinbutton',{name:'命令间隔 · ms'}).fill('1200');
+  await options.getByRole('spinbutton',{name:'字符间隔 · ms'}).fill('9');
+  await editorPickButton.click();
+  await schedules.waitFor({state:'hidden'});
+  await banner.waitFor();
+  assert.match(await banner.textContent(),/保留的巡检草稿/);
+  await fileButton.click();
+  await docSearch.fill('巡检');
+  await docSearch.press('Enter');
+  assert.equal(await page.locator('#fileName').textContent(),'台架巡检.txt');
+  const rowMetrics=await editor.evaluate(el=>{
+    const style=getComputedStyle(el),rect=el.getBoundingClientRect();
+    return {x:rect.x+parseFloat(style.paddingLeft),y:rect.y+parseFloat(style.paddingTop),line:parseFloat(style.lineHeight)};
+  });
+  await page.mouse.move(rowMetrics.x+1,rowMetrics.y+rowMetrics.line*1.5);
+  await page.mouse.down();
+  await page.mouse.move(rowMetrics.x+175,rowMetrics.y+rowMetrics.line*4.5,{steps:9});
+  await page.mouse.up();
+  await page.waitForFunction(()=>document.querySelector('#editorPickInfo').textContent.endsWith('2 条'));
+  await banner.getByRole('button',{name:'追加到任务'}).click();
+  await schedules.waitFor();
+  assert.equal(await banner.isHidden(),true);
+  assert.equal(await scheduleCommands.inputValue(),'echo "检查"\necho "设备状态"\necho "检查"');
+  assert.equal(await editScheduleName.inputValue(),'保留的巡检草稿');
+  assert.equal(await schedules.getByRole('combobox',{name:'所属分组'}).inputValue(),'bench');
+  assert.equal(await schedules.getByRole('button',{name:'指定时间'}).getAttribute('aria-pressed'),'true');
+  assert.deepEqual([await date.inputValue(),await clock.inputValue()],[originalDate,originalTime]);
+  await schedules.locator('#scheduleOptions summary').click();
+  assert.equal(await options.getByRole('checkbox',{name:'每条指令后回车'}).isChecked(),false);
+  assert.equal(await options.getByRole('spinbutton',{name:'命令间隔 · ms'}).inputValue(),'1200');
+  assert.equal(await options.getByRole('spinbutton',{name:'字符间隔 · ms'}).inputValue(),'9');
+  await editorPickButton.click();
+  await banner.getByRole('button',{name:'替换任务指令'}).click();
+  assert.equal(await scheduleCommands.inputValue(),'echo "设备状态"\necho "检查"');
+  await editorPickButton.click();
+  await banner.getByRole('button',{name:'返回'}).click();
+  assert.equal(await scheduleCommands.inputValue(),'echo "设备状态"\necho "检查"');
+  await editorPickButton.click();
+  await page.keyboard.press('Escape');
+  await schedules.waitFor();
+  assert.equal(await editScheduleName.inputValue(),'保留的巡检草稿');
+  await schedules.getByRole('button',{name:'保存为暂停'}).click();
+  await bench.getByRole('button',{name:'编辑 保留的巡检草稿'}).waitFor();
+  const persisted=JSON.parse(await readFile(scheduleFile,'utf8')).jobs.find(job=>job.id==='inspection');
+  assert.deepEqual(persisted.commands,['echo "设备状态"','echo "检查"']);
+  assert.deepEqual([persisted.mode,persisted.enter,persisted.commandInterval,persisted.characterInterval],['once',false,1200,9]);
+  await schedules.getByRole('button',{name:'新建任务'}).click();
+  await editScheduleName.fill('未保存的新任务');
+  await editorPickButton.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await editScheduleName.inputValue(),'未保存的新任务');
+  assert.equal(await schedules.getByRole('button',{name:'删除任务'}).isHidden(),true);
+  await page.keyboard.press('Escape');
+  await schedules.waitFor({state:'hidden'});
+
+  await fileButton.click();
+  await docSearch.fill('专项夹具');
+  await docSearch.press('Enter');
   await fileButton.click();
   await docSearch.fill('巡检');
   await docSearch.press('Enter');
@@ -225,10 +372,6 @@ try{
   await page.locator('#repeatSelect').selectOption('loop');
   await settingsDialog.getByRole('button',{name:'完成'}).click();
   assert.equal(await page.locator('#repeatLabel').textContent(),'循环');
-  await header.getByRole('button',{name:'定时发送',exact:true}).click();
-  await page.locator('#schedulesDialog').waitFor();
-  await page.keyboard.press('Escape');
-
   // The suite exercises pointer and preload IPC wiring without changing system
   // accessibility permissions or typing into an external application.
   await desktop.evaluate(({BrowserWindow,ipcMain})=>{
@@ -341,6 +484,32 @@ try{
       }
       if([600,740,1080].includes(width))await page.screenshot({path:path.join(evidence,`command-${width}-${theme}.png`)});
       await findToggle.click();
+      await openSchedules();
+      await schedules.waitFor();
+      await assertBackground(schedules.locator('.schedule-sidebar'),'--sheet-sub');
+      await assertBackground(bench,'--sheet');
+      const scheduleLayout=await schedules.evaluate(dialog=>{
+        const form=dialog.querySelector('#scheduleForm');
+        return {
+          width:dialog.getBoundingClientRect().width,
+          editorShare:dialog.querySelector('.schedule-editor').clientHeight/form.clientHeight,
+          textareaShare:dialog.querySelector('#scheduleCommands').clientHeight/form.clientHeight,
+          overflow:[dialog,form,dialog.querySelector('.schedule-sidebar')].some(el=>el.scrollWidth>el.clientWidth),
+        };
+      });
+      assert.equal(scheduleLayout.width,Math.min(820,width-24));
+      assert.equal(scheduleLayout.overflow,false,`Schedules overflow at ${width}px ${theme}`);
+      if([560,740,1080].includes(width))await page.screenshot({path:path.join(evidence,`schedules-${width}-${theme}.png`)});
+      assert.ok(scheduleLayout.editorShare>=.60&&scheduleLayout.textareaShare>=.50,`Schedules editor layout at ${width}px ${theme}: ${JSON.stringify(scheduleLayout)}`);
+      if(width===560){
+        await chooseFromFile.click();
+        await checklist.getByRole('checkbox',{name:/设备信息/}).check();
+        await page.screenshot({path:path.join(evidence,`schedules-picker-${theme}.png`),animations:'disabled'});
+        await page.keyboard.press('Escape');
+        await checklist.waitFor({state:'hidden'});
+      }
+      await page.keyboard.press('Escape');
+      await schedules.waitFor({state:'hidden'});
     }
   }
   await page.locator('#themeButton').click();
@@ -418,6 +587,7 @@ try{
   });
   assert.equal(child.exitCode,0);
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
+  console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }finally{
   if(child&&child.exitCode===null)await desktop.close().catch(()=>child.kill());

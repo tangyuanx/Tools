@@ -1,5 +1,5 @@
 import {bindTargetDrag} from './target-drag.js';
-import {validCommand} from './core.js';
+import {linesOf,scenesOf,validCommand} from './core.js';
 const $=id=>document.getElementById(id);
 const statuses={unbound:'待绑定',paused:'已暂停',scheduled:'已启用',waiting:'排队中',running:'发送中',completed:'已完成',failed:'失败',missed:'已错过'};
 const time=value=>value?new Date(value).toLocaleString():'';
@@ -11,13 +11,141 @@ function targetLabel(target){
 }
 const pad=value=>String(value).padStart(2,'0');
 const presets={
-  countdown:[['5 秒',5000,1000],['30 秒',30000,1000],['1 分钟',60000,60000],['5 分钟',300000,60000],['30 分钟',1800000,60000]],
+  countdown:[['5秒',5000,1000],['30秒',30000,1000],['1分',60000,60000],['5分',300000,60000],['15分',900000,60000],['30分',1800000,60000]],
   once:[['1 分钟后',60000],['5 分钟后',300000],['30 分钟后',1800000],['1 小时后',3600000]]
 };
-function remaining(at){const seconds=Math.max(0,Math.ceil((at-Date.now())/1000));return `${pad(Math.floor(seconds/3600))}:${pad(Math.floor(seconds/60)%60)}:${pad(seconds%60)} 后发送`;}
-export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,getSettings,canPick,toast}){
+function remaining(at){const seconds=Math.max(0,Math.ceil((at-Date.now())/1000));return `${pad(Math.floor(seconds/3600))}:${pad(Math.floor(seconds/60)%60)}:${pad(seconds%60)}`;}
+export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCommands,getFiles,beginEditorPick,getSettings,canPick,toast}){
   let jobs=initial,groups=initialGroups,id=null,target=null,picking=false,busy=false,ticker=null,groupEditId=null,dragId=null,dragSource=null,dropPosition=null;
-  const dialog=$('schedulesDialog');
+  const dialog=$('schedulesDialog'),commandsField=$('scheduleCommands'),filePicker=$('scheduleFilePicker');
+  let timingMode='countdown',timingUnit=1000,editorPicking=false,pickFiles=[];
+  const buttons=(id)=>$(id).querySelectorAll('button');
+  const validLines=text=>linesOf(text).filter(line=>validCommand(line.raw,getSettings().prefixes));
+  function updateCommandCount(){
+    $('scheduleCommandCount').textContent=`${validLines(commandsField.value).length} 条有效`;
+  }
+  function insertCommands(action,commands){
+    if(action==='return')return;
+    const existing=commandsField.value;
+    const prefix=action==='append'&&existing?existing+(existing.endsWith('\n')?'':'\n'):'';
+    commandsField.value=prefix+commands.join('\n');
+    updateCommandCount();
+    error();
+    toast(action==='append'?`已追加 ${commands.length} 条指令`:`已替换为 ${commands.length} 条指令`);
+  }
+  function pickedCommands(){
+    return [...$('schedulePickList').querySelectorAll('.schedule-pick-command:checked')].map(input=>input.value);
+  }
+  function updatePickedCount(){
+    const count=pickedCommands().length;
+    $('schedulePickCount').textContent=`已勾 ${count} 条`;
+    $('schedulePickAppend').disabled=$('schedulePickReplace').disabled=count===0;
+  }
+  function closeFilePicker(focus=false){
+    filePicker.hidden=true;
+    $('scheduleFilePick').setAttribute('aria-expanded','false');
+    if(focus)$('scheduleFilePick').focus();
+  }
+  function pickRow(className,text){
+    const label=document.createElement('label');
+    label.className=className;
+    const check=document.createElement('input');
+    check.type='checkbox';check.className='schedule-pick-check';
+    const caption=document.createElement('span');
+    caption.textContent=text;caption.title=text;
+    label.append(check,caption);
+    return {label,check};
+  }
+  function renderFilePicker(){
+    const list=$('schedulePickList'),file=pickFiles.find(f=>f.id===$('schedulePickFile').value);
+    list.replaceChildren();list.scrollTop=0;
+    const commands=file?validLines(file.text):[];
+    if(!commands.length){
+      const message=document.createElement('p');
+      message.className='schedule-pick-empty';
+      message.textContent=file?'此文件没有有效指令':'暂无打开的 TXT 文件';
+      list.append(message);updatePickedCount();return;
+    }
+    const scenes=[{name:'未分组命令',index:-1},...scenesOf(file.text)];
+    let cursor=0;
+    for(const [i,scene] of scenes.entries()){
+      const start=cursor,end=scenes[i+1]?.index??Infinity;
+      while(cursor<commands.length&&commands[cursor].index<end)cursor++;
+      if(start===cursor)continue;
+      const group=document.createElement('div');group.className='schedule-pick-scene';
+      const head=pickRow('schedule-pick-scene-heading',scene.name);
+      const count=document.createElement('span');count.className='schedule-group-count';count.textContent=String(cursor-start);
+      head.label.append(count);group.append(head.label);
+      const checks=commands.slice(start,cursor).map(({raw})=>{
+        const row=pickRow('schedule-pick-item',raw);
+        row.check.classList.add('schedule-pick-command');row.check.value=raw;
+        group.append(row.label);
+        return row.check;
+      });
+      group.addEventListener('change',event=>{
+        if(event.target===head.check)for(const check of checks)check.checked=head.check.checked;
+        const selected=checks.filter(check=>check.checked).length;
+        head.check.checked=selected===checks.length;
+        head.check.indeterminate=selected>0&&selected<checks.length;
+        updatePickedCount();
+      });
+      list.append(group);
+    }
+    updatePickedCount();
+  }
+  function openDialog(){
+    dialog.showModal();
+    updateRemaining();
+    ticker=setInterval(updateRemaining,250);
+  }
+  function stopTicker(){clearInterval(ticker);ticker=null;}
+  commandsField.addEventListener('input',updateCommandCount);
+  $('scheduleFilePick').addEventListener('click',()=>{
+    if(!filePicker.hidden){closeFilePicker(true);return;}
+    pickFiles=getFiles();
+    const select=$('schedulePickFile');
+    select.replaceChildren(...pickFiles.map(file=>{
+      const option=new Option(file.name,file.id);
+      option.title=file.path||file.name;
+      return option;
+    }));
+    select.value=(pickFiles.find(file=>file.active)||pickFiles[0])?.id||'';
+    select.disabled=!pickFiles.length;
+    $('scheduleOptions').open=false;
+    renderFilePicker();
+    filePicker.hidden=false;
+    $('scheduleFilePick').setAttribute('aria-expanded','true');
+    (select.disabled?$('schedulePickClose'):select).focus();
+  });
+  $('schedulePickFile').addEventListener('change',renderFilePicker);
+  $('schedulePickClose').addEventListener('click',()=>closeFilePicker(true));
+  for(const [id,action] of [['schedulePickAppend','append'],['schedulePickReplace','replace']]){
+    $(id).addEventListener('click',()=>{
+      insertCommands(action,pickedCommands());
+      closeFilePicker(true);
+    });
+  }
+  $('scheduleEditorPick').addEventListener('click',()=>{
+    if(busy||picking)return;
+    // Keep the live form, task ID and native draft target while the editor is active.
+    editorPicking=true;
+    closeFilePicker();
+    stopTicker();
+    dialog.close();
+    beginEditorPick($('scheduleName').value.trim()||'定时任务',(action,commands)=>{
+      editorPicking=false;
+      insertCommands(action,commands);
+      openDialog();
+      $('scheduleEditorPick').focus();
+    });
+  });
+  dialog.addEventListener('click',event=>{
+    if(!event.target.closest('#scheduleFilePicker, #scheduleFilePick'))closeFilePicker();
+    if(!event.target.closest('#scheduleOptions'))$('scheduleOptions').open=false;
+  });
+  $('scheduleForm').addEventListener('invalid',event=>{
+    if(event.target.closest('#scheduleOptions'))$('scheduleOptions').open=true;
+  },true);
   const collapsedGroups=new Set();
   function error(message=''){$('scheduleError').textContent=message;$('scheduleError').hidden=!message;}
   function renderTarget(){
@@ -30,35 +158,41 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
   }
   function setDate(date){
     $('scheduleDate').value=`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
-    $('scheduleHour').value=pad(date.getHours());$('scheduleMinute').value=pad(date.getMinutes());$('scheduleSecond').value=pad(date.getSeconds());
+    $('scheduleTime').value=`${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   }
   function readDate(){
-    const date=$('scheduleDate').value,h=$('scheduleHour').value,m=$('scheduleMinute').value,s=$('scheduleSecond').value;
-    if(!date||![h,m,s].every(v=>/^\d{1,2}$/.test(v))||+h>23||+m>59||+s>59)return NaN;
-    const value=new Date(`${date}T${pad(h)}:${pad(m)}:${pad(s)}`);
+    const date=$('scheduleDate').value,clock=$('scheduleTime').value;
+    if(!date||!clock)return NaN;
+    const [h,m,seconds=0]=clock.split(':').map(Number);
+    const value=new Date(`${date}T${pad(h)}:${pad(m)}:${pad(seconds)}`);
     // Reject nonexistent local times during daylight-saving clock changes.
-    return value.getHours()===+h&&value.getMinutes()===+m&&value.getSeconds()===+s?value.getTime():NaN;
+    return value.getHours()===h&&value.getMinutes()===m&&value.getSeconds()===seconds?value.getTime():NaN;
   }
-  function mode(){
-    const once=$('scheduleMode').value==='once';
+  function setMode(value){
+    timingMode=value;
+    const once=value==='once';
     $('schedulePeriodRow').hidden=once;$('scheduleAtRow').hidden=!once;
-    for(const name of ['scheduleDate','scheduleHour','scheduleMinute','scheduleSecond']){$(name).required=once;$(name).disabled=!once;}
-    $('schedulePeriod').required=!once;$('schedulePeriod').disabled=once;$('scheduleUnit').disabled=once;
-    $('schedulePresets').replaceChildren(new Option('快捷时间',''),...presets[$('scheduleMode').value].map(([text,ms])=>new Option(text,String(ms))));
-    durationLimit();
+    for(const name of ['scheduleDate','scheduleTime']){$(name).required=once;$(name).disabled=!once;}
+    $('schedulePeriod').required=!once;$('schedulePeriod').disabled=once;
+    for(const button of buttons('scheduleMode'))button.setAttribute('aria-pressed',String(button.dataset.mode===value));
+    $('schedulePresets').replaceChildren(...presets[value].map(([label,ms,unit])=>{
+      const button=document.createElement('button');button.type='button';button.textContent=label;
+      button.addEventListener('click',()=>{
+        if(once)setDate(new Date(Date.now()+ms));
+        else{$('schedulePeriod').value=String(ms/unit);setUnit(unit);}
+        error();
+      });
+      return button;
+    }));
   }
-  $('schedulePresets').addEventListener('change',event=>{
-    const select=event.currentTarget,mode=$('scheduleMode').value;
-    const preset=presets[mode].find(([,ms])=>ms===Number(select.value));
-    if(!preset)return;
-    const [,ms,unit]=preset;
-    if(mode==='once')setDate(new Date(Date.now()+ms));
-    else{
-      $('schedulePeriod').value=String(ms/unit);$('scheduleUnit').value=String(unit);durationLimit();
-    }
-    select.value='';error();
-  });
-  function durationLimit(){const unit=Number($('scheduleUnit').value);$('schedulePeriod').max=String(86400000/unit);$('schedulePeriod').min=String(1000/unit);$('schedulePeriod').step='any';}
+  function setUnit(unit){
+    timingUnit=unit;
+    for(const button of buttons('scheduleUnit'))button.setAttribute('aria-pressed',String(Number(button.dataset.unit)===unit));
+    $('schedulePeriod').max=String(86400000/unit);
+    $('schedulePeriod').min=String(1000/unit);
+  }
+  for(const button of buttons('scheduleMode'))button.addEventListener('click',()=>{setMode(button.dataset.mode);error();});
+  for(const button of buttons('scheduleUnit'))button.addEventListener('click',()=>{setUnit(Number(button.dataset.unit));error();});
   function updateRemaining(){
     for(const node of $('scheduleList').querySelectorAll('[data-next-at]'))node.textContent=remaining(Number(node.dataset.nextAt));
   }
@@ -71,7 +205,16 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
   }
   async function groupAction(group,action){
     if(busy||picking)return;busy=true;render();error();groupError();
-    try{jobs=await desktop.scheduleGroupAction(group.id,action);if(action==='delete'){$('scheduleGroupForm').hidden=true;groupEditId=null;}toast(action==='start'?'组内任务已开启':action==='pause'?'组内任务已暂停':'分组已删除，任务已移到未分组');}
+    try{
+      if(group.id)jobs=await desktop.scheduleGroupAction(group.id,action);
+      else{
+        const start=action==='start';
+        const members=jobs.filter(job=>!job.groupId&&job.enabled!==start);
+        const unbound=start&&members.find(job=>!job.target);
+        if(unbound)throw new Error(`「${unbound.name}」请先绑定发送目标`);
+        for(const job of members)jobs=await desktop.scheduleAction(job.id,action);
+      }
+      if(action==='delete'){$('scheduleGroupForm').hidden=true;groupEditId=null;}toast(action==='start'?'组内任务已开启':action==='pause'?'组内任务已暂停':'分组已删除，任务已移到未分组');}
     catch(e){if(action==='delete')groupError(e.message);else error(e.message);toast(e.message);}finally{busy=false;render();}
   }
   function clearDrop(){dropPosition=null;for(const node of $('scheduleList').querySelectorAll('.drop-before,.drop-after,.drop-group'))node.classList.remove('drop-before','drop-after','drop-group');}
@@ -108,21 +251,17 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
     const toggle=document.createElement('button');toggle.type='button';toggle.className='schedule-toggle';toggle.dataset.focusKey='toggle:'+j.id;toggle.setAttribute('role','switch');toggle.setAttribute('aria-checked',String(j.enabled));toggle.setAttribute('aria-label',`${j.name}：${j.enabled?'暂停':'启动'}`);toggle.title=j.enabled?'暂停':'启动';toggle.disabled=busy||picking||(!j.enabled&&!j.target);toggle.addEventListener('click',()=>operate(j,j.enabled?'pause':'start'));
     const state=document.createElement('span');state.className='schedule-job-state';state.dataset.status=j.status;
     const status=document.createElement('span');status.textContent=statuses[j.status]||j.status;
-    status.title=j.lastAt?`上次 ${time(j.lastAt)}`:'';
+    state.title=j.lastAt?`${status.textContent} · 上次 ${time(j.lastAt)}`:status.textContent;
     const next=document.createElement('span');next.className='schedule-next';
     state.append(status);
     if(j.enabled&&j.nextAt){
-      const clock=document.createElement('span');clock.className='schedule-clock';clock.innerHTML=icon('clock');
-      next.dataset.nextAt=String(j.nextAt);next.textContent=remaining(j.nextAt);next.title=time(j.nextAt);state.append(clock);
+      next.dataset.nextAt=String(j.nextAt);next.textContent=remaining(j.nextAt);next.title=time(j.nextAt);
     }
     state.append(next);
     const info=document.createElement('span');info.className='schedule-job-target';
-    const targetIcon=document.createElement('span');targetIcon.innerHTML=icon('arrowUpRight');
-    const destination=document.createElement('span');destination.textContent=j.target?targetLabel(j.target):j.targetLabel||'未绑定';
-    info.classList.toggle('unbound',!j.target&&!j.targetLabel);info.append(targetIcon,destination);
+    info.textContent=j.target?targetLabel(j.target):j.targetLabel||'未绑定';info.title=info.textContent;
     editButton.append(title,info);
-    if(j.target||j.targetLabel)editButton.append(state);
-    row.append(handle,editButton,toggle);
+    row.append(handle,toggle,editButton,state);
     if(j.error){const failure=document.createElement('p');failure.className='schedule-error';failure.textContent=j.error;row.append(failure);}parent.append(row);
   }
   function renderGroupHeading(group,members,rows){
@@ -136,49 +275,44 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
     });
     const name=document.createElement('span');name.className='schedule-group-name';name.textContent=group.name;name.title=group.name;
     const count=document.createElement('span');count.className='schedule-group-count';count.textContent=String(members.length);
-    fold.append(name,count);heading.append(fold);
+    fold.innerHTML=icon('down');fold.append(name,count);heading.append(fold);
+    for(const [action,label] of [['start','全开'],['pause','全停']]){
+      const button=document.createElement('button');button.type='button';button.className='schedule-group-toggle';
+      button.textContent=label;button.title=action==='start'?'开启本组全部任务':'暂停本组全部任务';
+      button.dataset.focusKey=`group-${action}:${group.id}`;
+      button.disabled=busy||picking||!members.some(job=>job.enabled!==(action==='start'));
+      button.addEventListener('click',()=>groupAction(group,action));
+      heading.append(button);
+    }
     if(!group.id)return heading;
-
-    const active=members.filter(j=>j.enabled).length;
-    const allActive=members.length>0&&active===members.length;
-    const action=document.createElement('button');action.type='button';action.className='schedule-group-toggle';
-    const actionLabel=allActive?'全组暂停':'全组启动';
-    action.dataset.focusKey='group-toggle:'+group.id;
-    action.innerHTML=icon(allActive?'pause':'play');
-    action.title=actionLabel;
-    action.setAttribute('aria-label',`${group.name}：${actionLabel}`);
-    action.disabled=busy||picking||!members.length;
-    action.addEventListener('click',()=>groupAction(group,allActive?'pause':'start'));
 
     const more=document.createElement('button');more.type='button';more.className='schedule-group-more';more.textContent='⋯';
     more.setAttribute('aria-label',`${group.name}：更多操作`);more.title='更多操作';more.disabled=busy||picking;more.dataset.focusKey='group-more:'+group.id;
     const menu=document.createElement('div');menu.className='schedule-group-menu';menu.popover='auto';more.popoverTargetElement=menu;
-    const rename=document.createElement('button');rename.type='button';rename.textContent='编辑分组';
-    rename.setAttribute('aria-label',`编辑分组 ${group.name}`);
+    const rename=document.createElement('button');rename.type='button';rename.textContent='重命名';
+    rename.setAttribute('aria-label',`重命名分组 ${group.name}`);
     rename.addEventListener('click',()=>{menu.hidePopover();editGroup(group);});
-    menu.append(rename);
-    if(active&&!allActive){
-      const pause=document.createElement('button');pause.type='button';pause.textContent='全组暂停';
-      pause.addEventListener('click',()=>groupAction(group,'pause'));
-      menu.append(pause);
-    }
-    heading.append(action,more,menu);
+    const remove=document.createElement('button');remove.type='button';remove.textContent='删除分组';
+    remove.addEventListener('click',()=>{menu.hidePopover();editGroup(group);$('scheduleGroupDelete').focus();});
+    menu.append(rename,remove);
+    heading.append(more,menu);
     return heading;
   }
   function render(){
     // Keep native drag sources alive while scheduler state events arrive.
     if(dragId)return;
-    const list=$('scheduleList'),focusKey=list.contains(document.activeElement)?document.activeElement.dataset.focusKey:null;list.replaceChildren();$('scheduleEmpty').hidden=jobs.length>0||groups.length>0;
+    const list=$('scheduleList'),focusKey=list.contains(document.activeElement)?document.activeElement.dataset.focusKey:null;list.replaceChildren();
     $('scheduleNew').disabled=busy||picking;$('scheduleGroupNew').disabled=busy||picking;for(const node of $('scheduleGroupForm').elements)node.disabled=busy||picking;
     $('scheduleDelete').hidden=!id;$('scheduleDelete').disabled=busy||picking;
+    const job=jobs.find(j=>j.id===id),state=$('scheduleState');
+    state.hidden=!job;state.textContent=job?(statuses[job.status]||job.status):'';
+    state.dataset.status=job?.status||'';
     const count=jobs.filter(j=>j.enabled).length;$('scheduleActiveCount').textContent=String(count);$('scheduleActiveCount').hidden=!count;
     for(const group of [{id:null,name:'未分组'},...groups]){
-      const members=jobs.filter(j=>(j.groupId||null)===group.id);if(!group.id&&!groups.length&&!members.length)continue;
+      const members=jobs.filter(j=>(j.groupId||null)===group.id);
       const section=document.createElement('section');section.className='schedule-group';section.dataset.group=group.id||'';section.setAttribute('aria-label',group.name);
       const rows=document.createElement('div');rows.id='schedule-rows-'+(group.id||'ungrouped');
-      if(group.id||groups.length){
-        rows.hidden=collapsedGroups.has(group.id);section.append(renderGroupHeading(group,members,rows));
-      }
+      rows.hidden=collapsedGroups.has(group.id);section.append(renderGroupHeading(group,members,rows));
       for(const j of members)renderJob(j,rows);
       if(!members.length){const empty=document.createElement('p');empty.className='schedule-group-empty';empty.textContent='暂无任务';rows.append(empty);}
       section.append(rows);list.append(section);
@@ -186,17 +320,21 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
     if(focusKey)[...list.querySelectorAll('[data-focus-key]')].find(node=>node.dataset.focusKey===focusKey)?.focus({preventScroll:true});
   }
   async function edit(job=null){
-    if(picking||busy)return;
-    const source=job?null:getSource();
-    await desktop.releaseScheduleDraft?.();
+    if(picking||busy)return false;
+    const commands=job?.commands||getSourceCommands();
+    busy=true;
+    try{await desktop.releaseScheduleDraft?.();}
+    catch(e){if(dialog.open)error(e.message);else toast(e.message);return false;}
+    finally{busy=false;}
     id=job?.id||null;target=job?.target||null;const s=getSettings();
     groupOptions();$('scheduleGroup').value=job?.groupId||'';
-    $('scheduleName').value=job?.name||`定时任务 ${jobs.length+1}`;$('scheduleCommands').value=(job?.commands||source?.commands||[]).join('\n');
-    $('scheduleMode').value=job?.mode==='once'?'once':'countdown';const period=job?.periodMs||5000,unit=period%3600000===0?3600000:period%60000===0?60000:1000;
-    $('scheduleUnit').value=String(unit);$('schedulePeriod').value=String(period/unit);setDate(new Date(job?.at||Date.now()+60000));
+    $('scheduleName').value=job?.name||`定时任务 ${jobs.length+1}`;commandsField.value=commands.join('\n');updateCommandCount();
+    setMode(job?.mode==='once'?'once':'countdown');const period=job?.periodMs||5000,unit=period%3600000===0?3600000:period%60000===0?60000:1000;
+    setUnit(unit);$('schedulePeriod').value=String(period/unit);setDate(new Date(job?.at||Date.now()+60000));
     $('scheduleEnter').checked=job?.enter??s.enter;$('scheduleCommandInterval').value=job?.commandInterval??s.interval;$('scheduleCharacterInterval').value=job?.characterInterval??s.characterInterval;
     $('scheduleOptions').open=false;
-    $('scheduleForm').scrollTop=0;error();mode();renderTarget();render();
+    closeFilePicker();$('scheduleForm').scrollTop=0;error();renderTarget();render();
+    return true;
   }
   async function operate(job,action){
     if(busy||picking)return;if(action==='edit'){await edit(job);return;}
@@ -216,8 +354,17 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
   }
   function cancelPick(){if(!picking)return;void desktop.cancelPick().catch(e=>error(e.message));}
   const drag=bindTargetDrag($('scheduleTarget'),{canStart:()=>!busy&&!picking&&canPick(),onDrag:pick,onCancel:cancelPick,onClick:()=>error('按住目标按钮，拖到目标输入区后释放。')});
-  dialog.addEventListener('cancel',event=>{if(dragId){event.preventDefault();endDrag();}else if(picking){event.preventDefault();drag.cancel();cancelPick();}});
-  dialog.addEventListener('close',()=>{clearInterval(ticker);ticker=null;endDrag();drag.cancel();cancelPick();void desktop.releaseScheduleDraft?.().catch(e=>toast(e.message));});
+  dialog.addEventListener('cancel',event=>{
+    if(dragId){event.preventDefault();endDrag();}
+    else if(picking){event.preventDefault();drag.cancel();cancelPick();}
+    else if(!filePicker.hidden){event.preventDefault();closeFilePicker(true);}
+    else if($('scheduleOptions').open){event.preventDefault();$('scheduleOptions').open=false;$('scheduleOptions').querySelector('summary').focus();}
+  });
+  dialog.addEventListener('close',()=>{
+    if(editorPicking||dialog.open)return;
+    stopTicker();endDrag();drag.cancel();cancelPick();
+    void desktop.releaseScheduleDraft?.().catch(e=>toast(e.message));
+  });
   $('scheduleList').addEventListener('dragover',event=>{
     if(!dragId||busy||picking)return;const section=event.target.closest('.schedule-group');if(!section)return;event.preventDefault();event.dataTransfer.dropEffect='move';clearDrop();
     const groupId=section.dataset.group||null,row=event.target.closest('.schedule-job'),members=jobs.filter(j=>(j.groupId||null)===groupId&&j.id!==dragId);
@@ -236,16 +383,20 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSource,g
     try{const before=new Set(groups.map(g=>g.id));groups=await desktop.saveScheduleGroup({...(groupEditId?{id:groupEditId}:{}),name:$('scheduleGroupName').value});groupOptions();if(!groupEditId)$('scheduleGroup').value=groups.find(g=>!before.has(g.id))?.id||'';$('scheduleGroupForm').hidden=true;groupEditId=null;}
     catch(e){groupError(e.message);}finally{busy=false;render();}
   });
-  $('schedulesButton').addEventListener('click',async()=>{if(!desktop.saveSchedule){toast('当前环境不支持定时发送');return;}await edit();if(!dialog.open){dialog.showModal();ticker=setInterval(updateRemaining,250);}});
-  $('scheduleNew').addEventListener('click',()=>void edit());$('scheduleMode').addEventListener('change',mode);$('scheduleUnit').addEventListener('change',durationLimit);
+  $('schedulesButton').addEventListener('click',async()=>{
+    if(dialog.open||editorPicking||picking||busy)return;
+    if(!desktop.saveSchedule){toast('当前环境不支持定时发送');return;}
+    if(await edit(jobs.find(j=>j.id===id)||jobs[0]))openDialog();
+  });
+  $('scheduleNew').addEventListener('click',()=>void edit());
   $('scheduleDelete').addEventListener('click',()=>{const job=jobs.find(j=>j.id===id);if(job)void operate(job,'delete');});
   $('scheduleForm').addEventListener('submit',async event=>{
     event.preventDefault();if(busy||picking)return;error();
-    const commands=$('scheduleCommands').value.split(/\r?\n/).filter(c=>validCommand(c,getSettings().prefixes));
+    const commands=validLines(commandsField.value).map(line=>line.raw);
     if(!commands.length){error('请选择或输入有效指令');return;}
-    const start=event.submitter?.id==='scheduleStart',once=$('scheduleMode').value==='once',at=once?readDate():null;
-    const periodMs=Math.round(Number($('schedulePeriod').value)*Number($('scheduleUnit').value));
-    if(once&&(!Number.isSafeInteger(at)||at<=Date.now())){error('发送时间需要晚于当前时间');return;}
+    const start=event.submitter?.id==='scheduleStart',once=timingMode==='once',at=once?readDate():null;
+    const periodMs=Math.round(Number($('schedulePeriod').value)*timingUnit);
+    if(once&&(!Number.isSafeInteger(at)||(start&&at<=Date.now()))){error(start?'发送时间需要晚于当前时间':'请选择有效的发送时间');return;}
     if(!once&&(!Number.isSafeInteger(periodMs)||periodMs<1000||periodMs>86400000)){error('倒计时需在 1 秒到 24 小时之间');return;}
     if((!id||start)&&!target){error('请拖动选择发送目标');$('scheduleTarget').focus();return;}
     const value={...(id?{id}:{}),name:$('scheduleName').value,commands,targetId:target?.id,targetAlias:target?.alias,groupId:$('scheduleGroup').value||null,mode:once?'once':'countdown',periodMs:once?5000:periodMs,at,enter:$('scheduleEnter').checked,commandInterval:Number($('scheduleCommandInterval').value),characterInterval:Number($('scheduleCharacterInterval').value),start};

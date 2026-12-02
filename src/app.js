@@ -18,6 +18,7 @@ const desktop=window.desktop;
 if(!desktop)throw new Error('请通过桌面应用启动此界面');
 function buffer(name,text,extras={}){const normalized=text.replace(/\r\n?/g,'\n');return {name,text:normalized,saved:normalized,start:0,end:0,scrollTop:0,scrollLeft:0,encoding:'UTF-8',newline:'LF',bom:false,exhausted:false,...extras};}
 let files=[],activeId=null;
+let editorPick=null;
 let target=null,run=null,toastTimer=null,closingId=null,composing=false,picking=false,findMatches=[],findIndex=-1;
 const settings={enter:true,interval:500,characterInterval:2,repeat:'loop',rounds:10,prefixes:['#','//',';'],theme:'system'};
 try{const saved=JSON.parse(localStorage.getItem('courier-settings')||'{}');if(typeof saved.enter==='boolean')settings.enter=saved.enter;if(Number.isFinite(saved.interval))settings.interval=Math.max(50,Math.min(600000,saved.interval));if(Number.isFinite(saved.characterInterval))settings.characterInterval=Math.max(0,Math.min(1000,saved.characterInterval));if(['count','loop'].includes(saved.repeat))settings.repeat=saved.repeat;if(Number.isFinite(saved.rounds))settings.rounds=Math.max(1,Math.min(100000,saved.rounds));if(Array.isArray(saved.prefixes)&&saved.prefixes.every(x=>typeof x==='string'))settings.prefixes=saved.prefixes;}catch{}
@@ -78,6 +79,7 @@ $('themeButton').addEventListener('click',()=>setTheme(document.documentElement.
 applyTheme();
 function syncSelection(){const f=active();if(!f)return;f.start=$('editor').selectionStart;f.end=$('editor').selectionEnd;f.scrollTop=$('editorScroller').scrollTop;f.scrollLeft=$('editorScroller').scrollLeft;renderPosition();}
 function renderPosition(){
+  renderEditorPick();
   const f=active();
   if(!f){
     $('positionText').textContent='行 1，列 1';
@@ -102,6 +104,46 @@ function renderPosition(){
     else button.removeAttribute('aria-current');
   }
 }
+function scheduleSourceCommands(){
+  if(!active())return [];
+  const {value,selectionStart,selectionEnd}=$('editor');
+  const {prefixes}=settings;
+  if(selectionStart===selectionEnd){
+    const line=linesOf(value).findLast(l=>l.start<=selectionStart);
+    return line&&validCommand(line.raw,prefixes)?[line.raw]:[];
+  }
+  return sendPlan(value,selectionStart,selectionEnd,prefixes).commands
+    .map(command=>command.text).filter(text=>validCommand(text,prefixes));
+}
+function renderEditorPick(){
+  if(!editorPick)return;
+  const count=scheduleSourceCommands().length;
+  const info=$('editorPickCount'),text=` · 当前已选中 ${count} 条`;
+  if(info.textContent!==text)info.textContent=text;
+  $('epAppendBtn').disabled=$('epReplaceBtn').disabled=count===0;
+}
+function beginEditorPick(name,finish){
+  editorPick=finish;
+  const task=$('editorPickTask');
+  task.textContent=task.title=`正在为「${name}」选命令`;
+  $('editorPickBanner').hidden=false;
+  renderEditorPick();
+  $('editor').focus({preventScroll:true});
+}
+function finishEditorPick(action){
+  if(!editorPick)return;
+  const commands=action==='return'?[]:scheduleSourceCommands();
+  if(action!=='return'&&!commands.length)return;
+  const finish=editorPick;
+  editorPick=null;
+  $('editorPickBanner').hidden=true;
+  if(!commandVisible())$('commandTab').click();
+  finish(action,commands);
+}
+$('epAppendBtn').addEventListener('click',()=>finishEditorPick('append'));
+$('epReplaceBtn').addEventListener('click',()=>finishEditorPick('replace'));
+$('epCancelBtn').addEventListener('click',()=>finishEditorPick('return'));
+$('editor').addEventListener('selectionchange',renderEditorPick);
 function renderSyntax(){
  const f=active(),matches=$('findBar').hidden?[]:findMatches,lines=f?linesOf(f.text):[];
  if($('lineNumbers').childElementCount!==lines.length){
@@ -496,6 +538,7 @@ document.addEventListener('keydown',e=>{
   if(e.isComposing||composing||document.querySelector('dialog[open], :popover-open'))return;
   const mod=e.ctrlKey||e.metaKey,key=e.key.toLowerCase();
   if(mod&&key==='w'){e.preventDefault();desktop.closeWindow().catch(error=>toast(error.message));return;}
+  if(e.key==='Escape'&&editorPick){e.preventDefault();finishEditorPick('return');return;}
   if(!commandVisible())return;
   if(e.key==='Escape'){
     e.preventDefault();
@@ -683,14 +726,12 @@ receiveUpdate(config.update);
 files=(config.session?.files||[]).map(file=>buffer(file.name,file.text,file));activeId=config.session?.activeId||files[0]?.id||null;
 if(config.platform==='darwin')document.querySelectorAll('kbd').forEach(el=>el.innerHTML=el.innerHTML.replaceAll('Ctrl','⌘'));
 loadBuffer();
-initSchedules({desktop,initial:config.schedules||[],initialGroups:config.scheduleGroups||[],icon,getSource:()=>{
- const f=active();if(!f)return null;
- syncSelection();
- // Scheduled drafts use exactly the caret line, never a later valid command.
- if(f.start===f.end){const line=linesOf($('editor').value).findLast(l=>l.start<=f.start);return {commands:line&&validCommand(line.raw,settings.prefixes)?[line.raw]:[]};}
- const plan=sendPlan($('editor').value,f.start,f.end,settings.prefixes,false);
- return {commands:plan.commands.map(c=>c.text)};
-},getSettings:()=>settings,canPick:()=>!run&&!picking,toast});
+initSchedules({
+ desktop,initial:config.schedules||[],initialGroups:config.scheduleGroups||[],icon,
+ getSourceCommands:scheduleSourceCommands,
+ getFiles:()=>files.map(({id,name,text,path})=>({id,name,text,path,active:id===activeId})),
+ beginEditorPick,getSettings:()=>settings,canPick:()=>!run&&!picking,toast,
+});
 if(config.session?.failed)toast(`${config.session.failed} 个文件未能重新打开，请检查文件是否已移动或删除`);
 initSuite({
  desktop,icon,toast,showSettings,platform:config.platform,toolActivity:config.toolActivity,showLogHelp:()=>showDialog('logHelpDialog'),

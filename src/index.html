@@ -77,6 +77,14 @@
         </div>
         <div class="send-progress" id="sendProgress" aria-hidden="true" hidden></div>
       </header>
+      <div id="editorPickBanner" class="editor-pick-banner" aria-label="为定时任务选命令" hidden>
+        <span id="editorPickInfo" role="status"><span id="editorPickTask"></span><span id="editorPickCount"></span></span>
+        <div class="editor-pick-actions">
+          <button id="epAppendBtn" type="button">追加到任务</button>
+          <button id="epReplaceBtn" class="editor-pick-primary" type="button">替换任务指令</button>
+          <button id="epCancelBtn" type="button">返回</button>
+        </div>
+      </div>
       <div class="cmd-body">
         <nav id="scenePane" class="scene-pane" aria-label="场景目录" hidden>
           <div class="scene-cap"><span>场景目录</span><span id="sceneCount">0</span></div>
@@ -163,52 +171,81 @@
   <div class="dialog-footer"><button class="primary-button" data-close="logHelpDialog">知道了</button></div>
 </dialog>
 <dialog id="schedulesDialog" class="dialog schedules-dialog" aria-labelledby="schedulesTitle">
-  <div class="dialog-heading"><div><h2 id="schedulesTitle">定时发送</h2></div><button class="icon-button" data-close="schedulesDialog" aria-label="关闭定时发送" data-icon="close"></button></div>
+  <div class="dialog-heading"><div><h2 id="schedulesTitle">多目标定时发送</h2></div><button class="icon-button" data-close="schedulesDialog" aria-label="关闭定时发送" data-icon="close"></button></div>
   <div class="schedules-layout">
     <section class="schedule-sidebar" aria-label="定时任务列表">
-      <div class="schedule-list-actions"><button id="scheduleNew" type="button"><span data-icon="plus"></span>新建任务</button><button id="scheduleGroupNew" type="button"><span data-icon="folderPlus"></span>新建分组</button></div>
+      <div class="schedule-list-actions"><button id="scheduleNew" class="primary-button" type="button"><span data-icon="plus"></span>新建任务</button><button id="scheduleGroupNew" class="secondary-button" type="button"><span data-icon="plus"></span>新建分组</button></div>
       <form id="scheduleGroupForm" class="schedule-group-form" hidden>
         <label for="scheduleGroupName">组名</label><input id="scheduleGroupName" maxlength="80" required autocomplete="off">
         <div class="schedule-group-actions"><button type="submit" class="secondary-button">保存组名</button><button id="scheduleGroupCancel" type="button">取消</button><button id="scheduleGroupDelete" type="button" hidden>删除组</button></div>
         <p id="scheduleGroupError" class="schedule-error" role="alert" hidden></p>
       </form>
-      <p id="scheduleEmpty">还没有定时任务</p><div id="scheduleList" class="schedule-list"></div>
+      <div id="scheduleList" class="schedule-list"></div>
       <p id="scheduleOrderStatus" class="visually-hidden" role="status" aria-live="polite"></p>
     </section>
     <form id="scheduleForm" class="schedule-form">
       <div class="schedule-editor">
         <div class="schedule-editor-heading">
-          <input id="scheduleName" aria-label="任务名称" placeholder="任务名称" maxlength="80" required>
+          <input id="scheduleName" aria-label="任务名称" placeholder="输入任务名称…" maxlength="80" required>
+          <span id="scheduleState" class="schedule-state" hidden></span>
           <button id="scheduleDelete" type="button" class="icon-button" data-icon="trash" aria-label="删除任务" title="删除任务" hidden></button>
         </div>
         <div class="schedule-command-field">
-          <label for="scheduleCommands">指令</label>
-          <textarea id="scheduleCommands" rows="5" spellcheck="false" placeholder="每行一条指令" required></textarea>
+          <div class="schedule-command-heading">
+            <label for="scheduleCommands">发送指令 · <strong id="scheduleCommandCount">0 条有效</strong></label>
+            <div class="schedule-command-actions">
+              <button id="scheduleFilePick" type="button" class="foot-link" aria-controls="scheduleFilePicker" aria-expanded="false">从文件勾选 ▾</button>
+              <button id="scheduleEditorPick" type="button" class="foot-link">去编辑区框选 →</button>
+            </div>
+          </div>
+          <div id="scheduleFilePicker" class="schedule-file-picker" role="group" aria-label="从文件勾选命令" hidden>
+            <div class="schedule-file-head">
+              <select id="schedulePickFile" aria-label="已打开的 TXT 文件"></select>
+              <button id="schedulePickClose" type="button" class="icon-button" data-icon="close" aria-label="关闭文件勾选"></button>
+            </div>
+            <div id="schedulePickList" class="schedule-pick-list"></div>
+            <div class="schedule-file-foot">
+              <span id="schedulePickCount" role="status"></span>
+              <div class="schedule-picker-actions">
+                <button id="schedulePickAppend" class="secondary-button" type="button">追加到任务</button>
+                <button id="schedulePickReplace" class="primary-button" type="button">替换任务指令</button>
+              </div>
+            </div>
+          </div>
+          <textarea id="scheduleCommands" spellcheck="false" placeholder="每行一条指令（空行、场景标题与注释自动忽略）" required></textarea>
         </div>
       </div>
-      <div class="schedule-toolbar">
-        <div class="schedule-config" role="group" aria-label="发送配置">
-          <button type="button" id="scheduleTarget" class="schedule-target" aria-label="发送目标：未绑定" title="按住并拖到目标输入区"><span data-icon="crosshair"></span><span id="scheduleTargetLabel">未绑定</span></button>
-          <select id="scheduleGroup" aria-label="所属分组"><option value="">未分组</option></select>
-          <select id="scheduleMode" aria-label="定时方式"><option value="countdown">倒计时</option><option value="once">指定时间</option></select>
-          <div id="schedulePeriodRow" class="schedule-period"><input id="schedulePeriod" aria-label="等待时长" type="number" min="1" max="86400" step="1" value="5"><select id="scheduleUnit" aria-label="倒计时单位"><option value="1000">秒</option><option value="60000">分钟</option><option value="3600000">小时</option></select></div>
-          <div id="scheduleAtRow" class="schedule-at" hidden><input id="scheduleDate" type="date" aria-label="发送日期"><input id="scheduleHour" type="number" min="0" max="23" step="1" aria-label="时"><span>:</span><input id="scheduleMinute" type="number" min="0" max="59" step="1" aria-label="分"><span>:</span><input id="scheduleSecond" type="number" min="0" max="59" step="1" aria-label="秒"></div>
-          <select id="schedulePresets" aria-label="快捷时间"></select>
+      <div class="schedule-toolbar" role="group" aria-label="发送配置">
+        <div class="schedule-binding">
+          <button type="button" id="scheduleTarget" class="schedule-target" aria-label="发送目标：未绑定" title="按住并拖到目标输入区"><span class="target-puck" data-icon="crosshair"></span><span id="scheduleTargetLabel">未绑定</span></button>
+          <label class="schedule-group-field"><span>分组</span><select id="scheduleGroup" aria-label="所属分组"><option value="">未分组</option></select></label>
         </div>
-        <p id="scheduleError" class="schedule-error" role="alert" hidden></p>
-        <div class="schedule-toolbar-actions">
+        <div class="schedule-timing">
+          <div id="scheduleMode" class="schedule-segments" role="group" aria-label="定时方式"><button type="button" data-mode="countdown" aria-pressed="true">倒计时</button><button type="button" data-mode="once" aria-pressed="false">指定时间</button></div>
+          <div id="schedulePeriodRow" class="schedule-period">
+            <input id="schedulePeriod" aria-label="等待时长" type="number" min="1" max="86400" step="any" value="5">
+            <div id="scheduleUnit" class="schedule-segments" role="group" aria-label="倒计时单位"><button type="button" data-unit="1000" aria-pressed="true">秒</button><button type="button" data-unit="60000" aria-pressed="false">分</button><button type="button" data-unit="3600000" aria-pressed="false">时</button></div>
+          </div>
+          <div id="scheduleAtRow" class="schedule-at" hidden><input id="scheduleDate" type="date" aria-label="发送日期"><input id="scheduleTime" type="time" step="1" aria-label="发送时间"></div>
+        </div>
+        <div class="schedule-timing-shortcuts">
+          <div id="schedulePresets" class="schedule-presets" role="group" aria-label="快捷时间"></div>
           <details id="scheduleOptions" class="schedule-options">
-            <summary>投递设置</summary>
-            <div class="schedule-field-row"><label for="scheduleEnter">每条指令后回车</label><input id="scheduleEnter" class="switch" type="checkbox" checked></div>
-            <div class="schedule-field-row"><label for="scheduleCommandInterval">命令间隔 · ms</label><input id="scheduleCommandInterval" type="number" min="50" max="600000" value="500" required></div>
-            <div class="schedule-field-row"><label for="scheduleCharacterInterval">字符间隔 · ms</label><input id="scheduleCharacterInterval" type="number" min="0" max="1000" value="2" required></div>
+            <summary>投递设置 ▾</summary>
+            <div class="schedule-options-panel">
+              <div class="schedule-field-row"><label for="scheduleEnter">每条指令后回车</label><input id="scheduleEnter" class="switch" type="checkbox" checked></div>
+              <div class="schedule-field-row"><label for="scheduleCommandInterval">命令间隔 · ms</label><input id="scheduleCommandInterval" type="number" min="50" max="600000" value="500" required></div>
+              <div class="schedule-field-row"><label for="scheduleCharacterInterval">字符间隔 · ms</label><input id="scheduleCharacterInterval" type="number" min="0" max="1000" value="2" required></div>
+            </div>
           </details>
-          <div class="schedule-save-actions"><button id="scheduleSave" class="secondary-button" type="submit">保存为暂停</button><button id="scheduleStart" class="primary-button" type="submit">保存并启动</button></div>
         </div>
+      </div>
+      <div class="schedule-footer">
+        <p id="scheduleError" class="schedule-error" role="alert" hidden></p>
+        <div class="schedule-save-actions"><button id="scheduleSave" class="secondary-button" type="submit">保存为暂停</button><button id="scheduleStart" class="primary-button" type="submit">保存并启动</button></div>
       </div>
     </form>
   </div>
-
 </dialog>
 <dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle">发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>用于右上角「重复」或「循环」按钮</p></div><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="primary-button" type="submit">完成</button></div></form></dialog>
 <dialog id="targetDialog" class="dialog target-dialog" aria-labelledby="targetTitle"><div class="dialog-heading"><div><h2 id="targetTitle">绑定其他应用的输入区</h2><p>按住左下角「目标」准星，直接拖到目标输入区后释放，无需长按等待。Windows MobaXterm 可拖到会话显示区。</p></div><button class="icon-button" data-close="targetDialog" aria-label="取消选择" data-icon="close"></button></div><div id="targetNoteRow" class="target-note-row" hidden><label for="targetAlias">目标备注</label><input id="targetAlias" maxlength="80" placeholder="例如：会话1 · UART"><p>仅修改显示名称，发送仍固定到原输入区。</p></div><div class="help-content"><p>选择实际的文本框或终端输入区。Windows MobaXterm 可拖到目标会话页面的显示区或输入区，分屏时拖到具体那一格会话内。绑定后点击命令，或选择多行，再按发送。MobaXterm 会显示绑定会话的连接 IP 和端口；无法确认地址时保留会话名称。MobaXterm / PuTTY 绑定到具体终端，会话切换后仍发送到原会话。支持系统页签识别的其他终端会先恢复绑定页签；无法区分会话时会提示。目标关闭、发送中会话或焦点改变、权限不足时，会停止剩余任务。</p><p>Mac 首次使用需在系统设置的「辅助功能」中添加并允许本应用，然后退出并重新打开应用。</p></div><div class="dialog-footer"><button id="accessibilityButton" class="secondary-button">打开辅助功能设置</button><button class="primary-button" data-close="targetDialog">知道了</button></div></dialog>
