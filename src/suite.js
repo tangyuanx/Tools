@@ -1,11 +1,18 @@
 import {bindTargetDrag} from './target-drag.js';
+import {initTimestamp} from './tools/timestamp.js';
+import {initRadix} from './tools/radix.js';
+import {initChecksum} from './tools/checksum.js';
 
 const tools=[
   {id:'command',name:'命令定向',english:'Cmd Send',group:'设备调试',description:'向绑定终端单次、循环或定时发送命令',icon:'commandTool'},
   {id:'collector',name:'日志采集',english:'Log Collector',group:'日志处理',description:'按起止边界增量采集 MobaXterm 会话日志',icon:'logTool'},
+  {id:'timestamp',name:'时间换算',english:'Timestamp',group:'实用工具',description:'Unix 时间戳与本地 / UTC 日期双向换算',icon:'timestampTool'},
+  {id:'radix',name:'进制转换',english:'Radix & ASCII',group:'开发换算',description:'十进制 / 十六进制 / 二进制 / 八进制 / ASCII 互转与位翻转',icon:'radixTool'},
+  {id:'checksum',name:'校验与编码',english:'Checksum & Codec',group:'开发换算',description:'SHA-256 / SHA-1 / Base64 / Hex 实时计算',icon:'checksumTool'},
 ];
 const MAX_PINNED=6;
 const PINNED_KEY='tools-suite-pinned';
+const PINNED_MIGRATION_KEY='tools-suite-pinned-offline-tools';
 const DRAWER_KEY='tools-suite-drawer';
 const $=id=>document.getElementById(id);
 
@@ -34,6 +41,15 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
   const savedPins=readPreference(PINNED_KEY,toolIds);
   let pinnedIds=Array.isArray(savedPins)?[...new Set(savedPins)].filter(id=>toolIds.includes(id)).slice(0,MAX_PINNED):toolIds;
   if(!pinnedIds.length)pinnedIds=toolIds;
+  if(!readPreference(PINNED_MIGRATION_KEY,false)){
+    // Append the new defaults once, preserving the existing rail order and any legacy unpins.
+    const offlineIds=['timestamp','radix','checksum'];
+    if(!pinnedIds.some(id=>offlineIds.includes(id))){
+      pinnedIds=[...pinnedIds,...offlineIds].slice(0,MAX_PINNED);
+      savePreference(PINNED_KEY,pinnedIds);
+    }
+    savePreference(PINNED_MIGRATION_KEY,true);
+  }
   let drawerOpen=readPreference(DRAWER_KEY,false)===true;
   let active=tools[0];
   const running={command:Boolean(toolActivity?.command),collector:false};
@@ -130,6 +146,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     }
     renderRail();
     renderActivity();
+    timestamp.setActive(tool.id==='timestamp');
     if(tool.id==='command')showCommand();
   }
 
@@ -219,7 +236,27 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     if(catalog.open)renderCatalog();
   }
 
-  const collector=initCollector({desktop,icon,toast,showLogHelp,setRunning:value=>setRunning('collector',value)});
+  async function copyText(text,message='已复制'){
+    try{
+      if(typeof desktop?.copyText==='function'){
+        try{await desktop.copyText(text);}
+        catch(error){
+          if(!navigator.clipboard?.writeText)throw error;
+          await navigator.clipboard.writeText(text);
+        }
+      }else{
+        if(!navigator.clipboard?.writeText)throw new Error('剪贴板不可用');
+        await navigator.clipboard.writeText(text);
+      }
+      toast(message);
+    }catch(error){toast(error.message||'复制失败');}
+  }
+
+  const collector=initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning:value=>setRunning('collector',value)});
+  const utilityActions={copy:copyText,toast};
+  const timestamp=initTimestamp($('timestampView'),utilityActions);
+  initRadix($('radixView'),utilityActions);
+  initChecksum($('checksumView'),utilityActions);
   desktop.onToolActivity?.(value=>setRunning('command',value.command));
 
   catalogTriggers.forEach(button=>{
@@ -393,7 +430,7 @@ const stages={
   saved:'采集已保存',stopped:'采集已停止','start-error':'采集未开始',
 };
 
-function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
+function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   let state={stage:desktop.logState?'connecting':'unsupported'};
   let activity='';
   let picking=false;
@@ -516,11 +553,6 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
 
   async function copy(kind,message){
     try{if(await desktop.copyLog(kind))toast(message);}
-    catch(error){toast(error.message);}
-  }
-
-  async function copyText(text,message){
-    try{await desktop.copyText(text);toast(message);}
     catch(error){toast(error.message);}
   }
 

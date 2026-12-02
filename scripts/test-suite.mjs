@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtemp,writeFile,readFile,mkdir,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import os from 'node:os';
@@ -49,6 +50,10 @@ try{
   });
   const command=page.getByRole('tab',{name:'命令定向'});
   const collector=page.getByRole('tab',{name:'日志采集'});
+  const timestamp=page.getByRole('tab',{name:'时间换算'});
+  const radix=page.getByRole('tab',{name:'进制转换'});
+  const checksum=page.getByRole('tab',{name:'校验与编码'});
+  const utilityTabs=['timestampTab','radixTab','checksumTab'];
   const editor=page.locator('#editor');
   const rail=page.locator('.suite-rail');
   const drawer=page.locator('#drawerToggle');
@@ -67,6 +72,19 @@ try{
     await rail.locator('.rail-ghost').waitFor({state:'detached'});
   }
   await command.waitFor();
+  assert.deepEqual(await order(),['commandTab','collectorTab',...utilityTabs]);
+  // Reopen an existing Batch 4 profile to exercise one-time pin migration.
+  await page.evaluate(()=>{
+    localStorage.setItem('tools-suite-pinned','["collector","command"]');
+    localStorage.removeItem('tools-suite-pinned-offline-tools');
+  });
+  await page.reload();
+  await command.waitFor();
+  assert.deepEqual(await order(),['collectorTab','commandTab',...utilityTabs]);
+  await dragTab(command,collector);
+  await dragTab(checksum,timestamp);
+  assert.deepEqual(await order(),['commandTab','collectorTab','checksumTab','timestampTab','radixTab']);
+  await dragTab(checksum,radix,{after:true});
   await page.waitForFunction(()=>document.querySelector('#fileName').textContent==='台架巡检.txt');
   assert.match(await editor.inputValue(),/echo "设备状态"/);
   assert.equal(await rail.evaluate(el=>el.getBoundingClientRect().width),48);
@@ -74,15 +92,16 @@ try{
   assert.equal(await page.locator('#bgChip').isHidden(),true);
   assert.equal(await rail.locator('.rail-dot:visible').count(),0);
   await dragTab(collector,command,{cancel:true});
-  assert.deepEqual(await order(),['commandTab','collectorTab']);
+  assert.deepEqual(await order(),['commandTab','collectorTab',...utilityTabs]);
   await dragTab(collector,command);
-  assert.deepEqual(await order(),['collectorTab','commandTab']);
+  assert.deepEqual(await order(),['collectorTab','commandTab',...utilityTabs]);
   assert.equal(await command.getAttribute('aria-selected'),'true');
   await drawer.click();
   assert.equal(await rail.evaluate(el=>el.getBoundingClientRect().width),210);
   await dragTab(command,collector);
-  assert.deepEqual(await order(),['commandTab','collectorTab']);
-  assert.equal(await page.evaluate(()=>localStorage.getItem('tools-suite-pinned')),'["command","collector"]');
+  assert.deepEqual(await order(),['commandTab','collectorTab',...utilityTabs]);
+  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('tools-suite-pinned'))),
+    ['command','collector','timestamp','radix','checksum']);
   await drawer.click();
   const view=page.locator('#commandView');
   const header=view.locator('.sheet-header');
@@ -632,7 +651,7 @@ try{
   await page.locator('#logOutputChange').click();
   await page.waitForFunction(dir=>document.querySelector('#logOutputText').textContent===dir,logFolder);
 
-  async function checkLogCopy(button,value){
+  async function checkCopy(button,value){
     const writeCount=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteClipboardWrites.length);
     await button.click();
     const copied=await desktop.evaluate(async({BrowserWindow},index)=>{
@@ -642,7 +661,7 @@ try{
     },writeCount);
     assert.equal(copied,value);
   }
-  await checkLogCopy(page.locator('#logOutputPath'),logFolder);
+  await checkCopy(page.locator('#logOutputPath'),logFolder);
   await page.getByText('已复制保存目录',{exact:true}).waitFor();
   await logAction.click();
   await logHeader.getByText('采集中',{exact:true}).waitFor();
@@ -682,8 +701,8 @@ try{
   await savedName.waitFor();
   assert.deepEqual(await recentRows.locator('.collector-filename').allTextContents(),[firstLog,secondLog].map(file=>path.basename(file)));
   assert.match(await recentRows.first().locator('time').textContent(),/^186\.4 KB · \d{2}:\d{2}:\d{2}$/);
-  await checkLogCopy(savedName,path.basename(firstLog));
-  await checkLogCopy(page.locator('#logCopyPath'),firstLog);
+  await checkCopy(savedName,path.basename(firstLog));
+  await checkCopy(page.locator('#logCopyPath'),firstLog);
 
   const menuLabels=['复制文件名','复制绝对路径','打开日志'];
   const menuAt={x:12,y:12};
@@ -699,9 +718,9 @@ try{
     assert.ok(Math.abs(menuBox.y-nameBox.y-menuAt.y)<=1);
   }
   await openLogMenu();
-  await checkLogCopy(logMenu.getByRole('button',{name:menuLabels[0]}),path.basename(firstLog));
+  await checkCopy(logMenu.getByRole('button',{name:menuLabels[0]}),path.basename(firstLog));
   await openLogMenu();
-  await checkLogCopy(logMenu.getByRole('button',{name:menuLabels[1]}),firstLog);
+  await checkCopy(logMenu.getByRole('button',{name:menuLabels[1]}),firstLog);
   await openLogMenu();
   await page.keyboard.press('Escape');
   await logMenu.waitFor({state:'hidden'});
@@ -709,7 +728,7 @@ try{
   await openLogMenu();
   await page.locator('#logStage').click();
   await logMenu.waitFor({state:'hidden'});
-  await checkLogCopy(recentRows.last().getByRole('button',{name:'复制路径'}),secondLog);
+  await checkCopy(recentRows.last().getByRole('button',{name:'复制路径'}),secondLog);
   await page.locator('#logOpen').click();
   await openLogMenu();
   await logMenu.getByRole('button',{name:menuLabels[2]}).click();
@@ -717,6 +736,222 @@ try{
   await assert.rejects(page.evaluate(file=>window.desktop.openLog(file),source),/找不到本次会话中保存的日志/);
   assert.deepEqual(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteOpenedLogs),[firstLog,firstLog,secondLog]);
   await page.locator('#toast').waitFor({state:'hidden'});
+
+  await page.keyboard.press('Control+K');
+  await search.fill('开发换算 checksum');
+  assert.equal(await catalog.locator('.suite-catalog-item').count(),1);
+  await catalog.getByRole('button',{name:'取消固定 · 校验与编码'}).click();
+  assert.deepEqual(await order(),['commandTab','collectorTab','timestampTab','radixTab']);
+  await catalog.getByRole('button',{name:'固定到左侧栏 · 校验与编码'}).click();
+  assert.deepEqual(await order(),['commandTab','collectorTab',...utilityTabs]);
+  await search.fill('实用工具 timestamp');
+  await search.press('Enter');
+  assert.equal(await timestamp.getAttribute('aria-selected'),'true');
+
+  const timestampClock=page.locator('#nowTsVal');
+  const tsInput=page.locator('#tsInput');
+  const dtInput=page.locator('#dtInput');
+  const utc=page.locator('#resUtc');
+  assert.match(await timestampClock.textContent(),/^\d{10}$/);
+  await page.locator('#tsUnitSeg [data-u="ms"]').click();
+  assert.match(await timestampClock.textContent(),/^\d{13}$/);
+  await page.locator('#togglePauseClock').click();
+  const frozen=await timestampClock.textContent();
+  await page.waitForTimeout(320);
+  assert.equal(await timestampClock.textContent(),frozen);
+  await checkCopy(timestampClock,frozen);
+  await page.getByText('已复制',{exact:true}).waitFor();
+  await page.locator('#togglePauseClock').click();
+  await page.waitForFunction(previous=>document.querySelector('#nowTsVal').textContent!==previous,frozen);
+  await page.locator('#fillNowBtn').click();
+  assert.match(await tsInput.inputValue(),/^\d{13}$/);
+  assert.match(await dtInput.inputValue(),/^\d{4}-\d{2}-\d{2} /);
+  await tsInput.fill('1700000000');
+  await page.locator('#tsToDateBtn').click();
+  assert.equal(await utc.textContent(),'2023-11-14T22:13:20.000Z');
+  await tsInput.fill('0');
+  await tsInput.press('Enter');
+  assert.equal(await utc.textContent(),'1970-01-01T00:00:00.000Z');
+  await tsInput.fill('1700000000123');
+  await tsInput.press('Enter');
+  assert.equal(await utc.textContent(),'2023-11-14T22:13:20.123Z');
+  const local=await dtInput.inputValue();
+  await page.locator('#dateToTsBtn').click();
+  assert.equal(await tsInput.inputValue(),'1700000000123');
+  assert.equal(await page.locator('#resLocal').textContent(),local);
+  await dtInput.fill('2023-11-15T06:13:20.123+08:00');
+  await page.locator('#dateToTsBtn').click();
+  assert.equal(await tsInput.inputValue(),'1700000000123');
+  assert.match(await page.locator('#resRelative').textContent(),/前/);
+  assert.equal(await page.locator('#resUnix').textContent(),'1700000000  /  1700000000123');
+  await checkCopy(utc.locator('..'),'2023-11-14T22:13:20.123Z');
+  await dtInput.fill('2023-02-30 08:00:00');
+  await dtInput.press('Enter');
+  assert.equal(await utc.textContent(),'2023-11-14T22:13:20.123Z');
+  await dtInput.fill(local);
+  await page.locator('#tsUnitSeg [data-u="s"]').click();
+  await dtInput.press('Enter');
+  assert.equal(await tsInput.inputValue(),'1700000000');
+  await page.locator('#togglePauseClock').click();
+
+  await radix.click();
+  const radixView=page.locator('#radixView');
+  const wholeMode=radixView.getByRole('button',{name:'整值',exact:true});
+  const bytesMode=radixView.getByRole('button',{name:'逐字节',exact:true});
+  const hex=radixView.locator('#rxHex');
+  const dec=radixView.locator('#rxDec');
+  const bin=radixView.locator('#rxBin');
+  const oct=radixView.locator('#rxOct');
+  const ascii=radixView.locator('#rxAscii');
+  assert.equal(await radixView.getByRole('textbox').count(),5);
+  assert.equal(await wholeMode.getAttribute('aria-pressed'),'true');
+  await hex.fill('0x0041');
+  assert.deepEqual(await Promise.all([dec,bin,oct,ascii].map(field=>field.inputValue())),['65','0b0000 0000 0100 0001','0o101','A']);
+  await dec.fill('66');
+  assert.equal(await ascii.inputValue(),'B');
+  await bin.fill('0100 0011');
+  assert.equal(await ascii.inputValue(),'C');
+  await oct.fill('104');
+  assert.equal(await ascii.inputValue(),'D');
+  await ascii.fill('AB');
+  assert.equal(await hex.inputValue(),'0x4142');
+  await radixView.getByRole('button',{name:'Bit 0',exact:true}).click();
+  assert.deepEqual(await Promise.all([hex,dec,bin,oct,ascii].map(field=>field.inputValue())),
+    ['0x4143','16707','0b0100 0001 0100 0011','0o40503','AC']);
+  await radixView.getByRole('button',{name:'64位',exact:true}).click();
+  await radixView.getByRole('button',{name:'清零',exact:true}).click();
+  await radixView.getByRole('button',{name:'Bit 63',exact:true}).press('Space');
+  assert.equal(await hex.inputValue(),'0x8000000000000000');
+  assert.equal(await dec.inputValue(),'9223372036854775808');
+  await radixView.getByRole('button',{name:'有符号',exact:true}).click();
+  assert.equal(await dec.inputValue(),'-9223372036854775808');
+  await radixView.locator('#radixPrefixBtn').click();
+  assert.equal(await hex.inputValue(),'8000000000000000');
+  await radixView.locator('#radixPrefixBtn').click();
+  await radixView.getByRole('button',{name:'无符号',exact:true}).click();
+  await radixView.getByRole('button',{name:'16位',exact:true}).click();
+  await ascii.fill('AB');
+  await bytesMode.click();
+  assert.equal(await radixView.locator('#rxBitSection').isHidden(),true);
+  assert.equal(await hex.inputValue(),'0x41 0x42');
+  await hex.fill('41 42 100');
+  assert.equal(await hex.inputValue(),'41 42 100');
+  assert.equal(await hex.getAttribute('aria-invalid'),'true');
+  assert.match(await radixView.locator('#rxHexError').textContent(),/每字节/);
+  assert.equal(await ascii.inputValue(),'AB');
+  await hex.fill('43 44');
+  assert.equal(await hex.getAttribute('aria-invalid'),null);
+  assert.equal(await ascii.inputValue(),'CD');
+  await dec.fill('65 66');
+  await bin.fill('01000001 01000011');
+  assert.equal(await ascii.inputValue(),'AC');
+  await oct.fill('101 102');
+  assert.equal(await ascii.inputValue(),'AB');
+  await ascii.fill('A\\xG');
+  assert.equal(await ascii.getAttribute('aria-invalid'),'true');
+  assert.equal(await ascii.inputValue(),'A\\xG');
+  await ascii.fill('AB');
+  await ascii.evaluate(el=>el.setSelectionRange(1,1));
+  await radixView.getByRole('button',{name:'LF 0x0A',exact:true}).click();
+  assert.equal(await ascii.inputValue(),'A\\nB');
+  assert.equal(await hex.inputValue(),'0x41 0x0A 0x42');
+  await checkCopy(radixView.locator('[data-copy-rx="ascii"]'),'A\\nB');
+  await wholeMode.click();
+  assert.equal(await ascii.inputValue(),'\\nB');
+  assert.equal(await radixView.locator('#radixFootMeta').textContent(),'2 字节');
+  await ascii.fill('😀😀');
+  assert.equal(await wholeMode.getAttribute('aria-pressed'),'true');
+  await ascii.fill('😀😀A');
+  assert.equal(await bytesMode.getAttribute('aria-pressed'),'true');
+  assert.equal(await ascii.inputValue(),'😀😀A');
+  assert.equal(await radixView.locator('#radixFootMeta').textContent(),'9 字节');
+  await page.getByText('超过 8 字节，已自动切换为「逐字节」模式',{exact:true}).waitFor();
+  await ascii.fill('AB\\r\\n\\t\\0\\x1B');
+  assert.equal(await hex.inputValue(),'0x41 0x42 0x0D 0x0A 0x09 0x00 0x1B');
+  await checkCopy(radixView.locator('#radixCopyPrimaryBtn'),await hex.inputValue());
+  await wholeMode.click();
+  await radixView.getByRole('button',{name:'64位',exact:true}).click();
+
+  await checksum.click();
+  const checksumView=page.locator('#checksumView');
+  const hashInput=checksumView.locator('#hashInput');
+  const sha256=checksumView.locator('#outSha256');
+  const sha1=checksumView.locator('#outSha1');
+  const b64=checksumView.locator('#outB64');
+  const utf8=checksumView.locator('#outHex');
+  await checksumView.getByRole('button',{name:'填入示例',exact:true}).click();
+  assert.equal(await hashInput.inputValue(),'ifconfig eth0 192.168.1.100');
+  await checksumView.getByRole('button',{name:'清空',exact:true}).click();
+  assert.equal(await hashInput.inputValue(),'');
+  assert.equal(await b64.textContent(),'—');
+  const payload='中文😀';
+  await hashInput.fill(payload);
+  const expected256=createHash('sha256').update(payload).digest('hex');
+  const expected1=createHash('sha1').update(payload).digest('hex');
+  await page.waitForFunction(value=>document.querySelector('#outSha256').textContent===value,expected256);
+  assert.equal(await sha256.textContent(),expected256);
+  assert.equal(await sha1.textContent(),expected1);
+  assert.equal(await b64.textContent(),Buffer.from(payload).toString('base64'));
+  assert.equal(await utf8.textContent(),'e4 b8 ad e6 96 87 f0 9f 98 80');
+  assert.equal(await checksumView.locator('#hashStats').textContent(),'3 字符 · 10 字节 (UTF-8)');
+  await checkCopy(sha256.locator('..'),expected256);
+  await checkCopy(b64.locator('..'),Buffer.from(payload).toString('base64'));
+  // Force an older digest to complete after the current one.
+  await page.evaluate(async()=>{
+    const input=document.querySelector('#hashInput');
+    const digest=crypto.subtle.digest.bind(crypto.subtle);
+    const previous=[],current=[];
+    let release;
+    const gate=new Promise(resolve=>{release=resolve;});
+    crypto.subtle.digest=(name,bytes)=>{
+      const result=digest(name,bytes);
+      if(bytes[0]!==120){current.push(result);return result;}
+      const delayed=gate.then(()=>result);
+      previous.push(delayed);
+      return delayed;
+    };
+    try{
+      for(const text of ['x previous','current']){
+        input.value=text;
+        input.dispatchEvent(new Event('input'));
+      }
+      await Promise.all(current);
+      release();
+      await Promise.all(previous);
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    }finally{delete crypto.subtle.digest;}
+  });
+  const finalHash=createHash('sha256').update('current').digest('hex');
+  await page.waitForFunction(value=>document.querySelector('#outSha256').textContent===value,finalHash);
+  await hashInput.fill('hello tools workbench\n'+payload);
+  await page.locator('#toast').waitFor({state:'hidden'});
+
+  async function captureUtility(tab,id,width,theme,suffix=''){
+    await tab.click();
+    const panel=page.locator('#'+id+'View');
+    const body=panel.locator('.util-body');
+    await assertBackground(body,'--sheet');
+    const layout=await panel.evaluate(view=>{
+      const nodes=[document.documentElement,view,...view.querySelectorAll(
+        '.sheet-header,.sheet-footer,.util-body,.conv-grid,.conv-row,.conv-out,.conv-kv,.radix-opts,.radix-row,.bit-nibbles,.ascii-chips',
+      )];
+      const overflow=nodes.filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth).map(el=>el.id||el.className);
+      const controls=[...view.querySelectorAll('button,input,textarea')].filter(el=>el.getClientRects().length);
+      const bounds=view.getBoundingClientRect();
+      const outside=controls.filter(el=>{
+        const rect=el.getBoundingClientRect();
+        return rect.left<bounds.left||rect.right>bounds.right;
+      }).map(el=>el.id||el.textContent);
+      return {
+        overflow,outside,
+        header:view.querySelector('.sheet-header').offsetHeight,
+        footer:view.querySelector('.sheet-footer').offsetHeight,
+      };
+    });
+    assert.deepEqual(layout,{overflow:[],outside:[],header:48,footer:44},`${id}${suffix} at ${width}px ${theme}`);
+    await page.mouse.move(0,0);
+    await page.screenshot({path:path.join(evidence,`${id}${suffix}-${width}-${theme}.png`),animations:'disabled'});
+  }
 
   const rects=async(top,bottom)=>{
     const [head,foot,puck]=await Promise.all([
@@ -774,6 +1009,15 @@ try{
       await page.screenshot({path:path.join(evidence,`collector-menu-${width}-${theme}.png`),animations:'disabled'});
       await page.keyboard.press('Escape');
       await logMenu.waitFor({state:'hidden'});
+
+      await captureUtility(timestamp,'timestamp',width,theme);
+      await captureUtility(checksum,'checksum',width,theme);
+      await radix.click();
+      await wholeMode.click();
+      await captureUtility(radix,'radix',width,theme);
+      await bytesMode.click();
+      await captureUtility(radix,'radix',width,theme,'-bytes');
+      await collector.click();
     }
   }
   await page.locator('#themeButton').click();
@@ -786,9 +1030,9 @@ try{
   await search.fill('绑定终端');
   assert.equal(await catalog.locator('.suite-catalog-item').count(),1);
   await catalog.getByRole('button',{name:'取消固定 · 命令定向'}).click();
-  assert.deepEqual(await order(),['collectorTab']);
+  assert.deepEqual(await order(),['collectorTab',...utilityTabs]);
   await catalog.getByRole('button',{name:'固定到左侧栏 · 命令定向'}).click();
-  assert.deepEqual(await order(),['collectorTab','commandTab']);
+  assert.deepEqual(await order(),['collectorTab',...utilityTabs,'commandTab']);
   await search.press('Escape');
   await catalog.waitFor({state:'hidden'});
   await page.locator('#titleSwitcher').click();
@@ -823,6 +1067,7 @@ try{
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
   console.log('Log Collector anchors, metrics, background activity, saved files and context menu, and three viewport widths in both themes passed.');
+  console.log('Timestamp, unified Radix & ASCII, and Checksum & Codec interactions, clipboard, and three viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }finally{
   if(child&&child.exitCode===null)await desktop.close().catch(()=>child.kill());

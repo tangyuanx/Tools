@@ -151,6 +151,163 @@
         </div>
       </footer>
     </section>
+    <section class="app-window suite-tool-panel utility-view" id="timestampView" role="tabpanel" aria-labelledby="timestampTab" hidden>
+      <header class="sheet-header">
+        <h1 class="sheet-title">时间换算</h1>
+        <span class="spacer"></span>
+        <div class="seg-pill" id="tsUnitSeg" role="group" aria-label="时间戳单位">
+          <button type="button" data-u="s" aria-pressed="true">秒 (10位)</button>
+          <button type="button" data-u="ms" aria-pressed="false">毫秒 (13位)</button>
+        </div>
+        <button type="button" class="btn ghost" id="togglePauseClock">暂停走时</button>
+        <button type="button" class="btn primary" id="fillNowBtn">填入当前</button>
+      </header>
+
+      <div class="util-body">
+        <div class="now-band">
+          <div>
+            <button type="button" class="now-ts" id="nowTsVal" title="复制当前时间戳" aria-label="复制当前时间戳"></button>
+            <div class="now-human num" id="nowHumanVal"></div>
+          </div>
+        </div>
+
+        <div class="conv-grid">
+          <div class="conv-row">
+            <label for="tsInput">时间戳</label>
+            <input class="f-input mono" id="tsInput" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="输入 10 位或 13 位 Unix 时间戳">
+            <button type="button" class="btn" id="tsToDateBtn">转日期</button>
+          </div>
+          <div class="conv-row">
+            <label for="dtInput">日期时间</label>
+            <input class="f-input mono" id="dtInput" spellcheck="false" autocomplete="off" placeholder="YYYY-MM-DD HH:mm:ss">
+            <button type="button" class="btn" id="dateToTsBtn">转时间戳</button>
+          </div>
+        </div>
+
+        <div class="conv-out">
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>本地时间</span><code id="resLocal">—</code></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>UTC ISO</span><code id="resUtc">—</code></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>相对时间</span><code id="resRelative">—</code></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Unix 秒 / 毫秒</span><code id="resUnix">—</code></button>
+        </div>
+      </div>
+
+      <footer class="sheet-footer">
+        <span class="foot-status"><span class="status-dot ok"></span>本地离线换算 · 点击结果任意一行复制</span>
+        <div class="foot-right"><span id="tsZone"></span></div>
+      </footer>
+    </section>
+
+    <section class="app-window suite-tool-panel utility-view" id="checksumView" role="tabpanel" aria-labelledby="checksumTab" hidden>
+      <header class="sheet-header">
+        <h1 class="sheet-title">校验与编码</h1>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="hashClearBtn">清空</button>
+        <button type="button" class="btn primary" id="hashSampleBtn">填入示例</button>
+      </header>
+
+      <div class="util-body">
+        <div class="field">
+          <label for="hashInput">输入文本（实时计算 UTF-8 字节、SHA-256、Base64 与 Hex）</label>
+          <textarea class="f-textarea" id="hashInput" spellcheck="false" placeholder="输入任意命令、报文或文本…">hello tools workbench</textarea>
+        </div>
+        <div class="conv-out">
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>SHA-256</span><code id="outSha256">—</code></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>SHA-1</span><code id="outSha1">—</code></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Base64</span><code id="outB64">—</code></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Hex (UTF-8)</span><code id="outHex">—</code></button>
+        </div>
+      </div>
+
+      <footer class="sheet-footer">
+        <span class="foot-status"><span class="status-dot ok"></span><span class="num" id="hashStats"></span></span>
+        <div class="foot-right"><span>点击任意结果行复制</span></div>
+      </footer>
+    </section>
+
+    <section class="app-window suite-tool-panel utility-view" id="radixView" role="tabpanel" aria-labelledby="radixTab" hidden>
+      <header class="sheet-header">
+        <h1 class="sheet-title">进制转换</h1>
+        <div class="seg-pill" id="radixModeSeg" role="group" aria-label="转换模式">
+          <button type="button" data-rm="num" aria-pressed="true">整值</button>
+          <button type="button" data-rm="bytes" aria-pressed="false">逐字节</button>
+        </div>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="radixClearBtn">清零</button>
+        <button type="button" class="btn primary" id="radixCopyPrimaryBtn" data-copy-rx="hex">复制 HEX</button>
+      </header>
+
+      <div class="util-body">
+        <div class="radix-opts">
+          <div class="seg-pill" id="radixBitsSeg" role="group" aria-label="位宽">
+            <button type="button" data-bw="0" aria-pressed="false">自动</button>
+            <button type="button" data-bw="8" aria-pressed="false">8位</button>
+            <button type="button" data-bw="16" aria-pressed="true">16位</button>
+            <button type="button" data-bw="32" aria-pressed="false">32位</button>
+            <button type="button" data-bw="64" aria-pressed="false">64位</button>
+          </div>
+          <span id="radixBytesHint" class="radix-hint" hidden>空格分隔逐字节互转 · ASCII 支持 \r \n \t \0 \xNN</span>
+          <div class="radix-options-end">
+            <div class="seg-pill" id="radixSignSeg" role="group" aria-label="数值符号">
+              <button type="button" data-sg="u" aria-pressed="true">无符号</button>
+              <button type="button" data-sg="s" aria-pressed="false" title="有符号补码">有符号</button>
+            </div>
+            <button type="button" class="foot-link mono" id="radixPrefixBtn" title="切换 0x / 0b / 0o 前缀" aria-pressed="true">0x 开</button>
+          </div>
+        </div>
+
+        <div class="radix-rows">
+          <div class="radix-row">
+            <label class="radix-tag" for="rxHex">HEX<small aria-hidden="true">16</small></label>
+            <input class="radix-input" id="rxHex" data-radix-field="hex" aria-describedby="rxHexError" spellcheck="false" autocomplete="off" placeholder="如 0x1A2B 或 41 42">
+            <button type="button" class="btn ghost icon-only" data-copy-rx="hex" aria-label="复制 HEX" title="复制 HEX"><span data-icon="copy" aria-hidden="true"></span></button>
+            <span class="utility-error" id="rxHexError" role="status" hidden></span>
+          </div>
+          <div class="radix-row">
+            <label class="radix-tag" for="rxDec">DEC<small aria-hidden="true">10</small></label>
+            <input class="radix-input" id="rxDec" data-radix-field="dec" aria-describedby="rxDecError" spellcheck="false" autocomplete="off" placeholder="如 6699 或 65 66">
+            <button type="button" class="btn ghost icon-only" data-copy-rx="dec" aria-label="复制 DEC" title="复制 DEC"><span data-icon="copy" aria-hidden="true"></span></button>
+            <span class="utility-error" id="rxDecError" role="status" hidden></span>
+          </div>
+          <div class="radix-row">
+            <label class="radix-tag" for="rxBin">BIN<small aria-hidden="true">2</small></label>
+            <input class="radix-input" id="rxBin" data-radix-field="bin" aria-describedby="rxBinError" spellcheck="false" autocomplete="off" placeholder="如 0100 0001">
+            <button type="button" class="btn ghost icon-only" data-copy-rx="bin" aria-label="复制 BIN" title="复制 BIN"><span data-icon="copy" aria-hidden="true"></span></button>
+            <span class="utility-error" id="rxBinError" role="status" hidden></span>
+          </div>
+          <div class="radix-row">
+            <label class="radix-tag" for="rxOct">OCT<small aria-hidden="true">8</small></label>
+            <input class="radix-input" id="rxOct" data-radix-field="oct" aria-describedby="rxOctError" spellcheck="false" autocomplete="off" placeholder="如 101 或 101 102">
+            <button type="button" class="btn ghost icon-only" data-copy-rx="oct" aria-label="复制 OCT" title="复制 OCT"><span data-icon="copy" aria-hidden="true"></span></button>
+            <span class="utility-error" id="rxOctError" role="status" hidden></span>
+          </div>
+          <div class="radix-row">
+            <label class="radix-tag" for="rxAscii">ASCII</label>
+            <input class="radix-input" id="rxAscii" data-radix-field="ascii" aria-describedby="rxAsciiError" spellcheck="false" autocomplete="off" placeholder="任意字符，支持 \r \n \t \0 \xNN">
+            <button type="button" class="btn ghost icon-only" data-copy-rx="ascii" aria-label="复制 ASCII" title="复制 ASCII"><span data-icon="copy" aria-hidden="true"></span></button>
+            <span class="utility-error" id="rxAsciiError" role="status" hidden></span>
+          </div>
+        </div>
+
+        <div class="bit-section" id="rxBitSection">
+          <div class="bit-head">
+            <span>按位翻转（点击任意位即时反转 0 / 1）</span>
+            <span class="mono" id="rxBitSummary">16-bit · 无符号</span>
+          </div>
+          <div class="bit-nibbles" id="rxBitGrid"></div>
+        </div>
+
+        <div class="bit-section" id="rxAsciiQuickSection" hidden>
+          <div class="bit-head"><span>常用 ASCII 速查（点击插入到 ASCII 框）</span></div>
+          <div class="ascii-chips" id="asciiQuickChips"></div>
+        </div>
+      </div>
+
+      <footer class="sheet-footer">
+        <span class="foot-status"><span class="status-dot ok"></span><span id="radixFootNote">五个输入框全部支持实时双向联动</span></span>
+        <div class="foot-right"><span class="num" id="radixFootMeta">2 字节</span></div>
+      </footer>
+    </section>
     </div>
   </main>
 </div>
