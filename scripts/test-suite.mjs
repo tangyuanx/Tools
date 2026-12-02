@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 const require=createRequire(import.meta.url);
 const {_electron:electron}=require('playwright');
 const root=path.resolve(fileURLToPath(new URL('../',import.meta.url)));
-const installed=process.argv[2];
+const installed=process.argv[2]?path.resolve(process.argv[2]):undefined;
 const temp=await mkdtemp(path.join(os.tmpdir(),'tools-workbench-'));
 const profile=path.join(temp,'profile');
 const evidence=path.join(root,'test-output','suite');
@@ -629,10 +629,11 @@ try{
   // system actions substituted here are native hit-testing, the picker, clipboard and open.
   await desktop.evaluate(({app,BrowserWindow,clipboard,dialog,ipcMain,shell},{firstLog,secondLog,logFolder,sessionName})=>{
     const window=BrowserWindow.getAllWindows()[0];
-    const appRequire=process.getBuiltinModule('module').createRequire(app.getAppPath()+'/electron/main.cjs');
+    const {join,dirname}=process.getBuiltinModule('node:path');
+    const appRequire=process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(),'electron','main.cjs'));
     const {LogWorker}=appRequire('./log-worker.cjs');
     let worker,pick,saveIndex=0;
-    const base={active:false,busy:false,canStart:false,detail:'',retryable:false,output:process.getBuiltinModule('path').dirname(logFolder)};
+    const base={active:false,busy:false,canStart:false,detail:'',retryable:false,output:dirname(logFolder)};
     const files=[firstLog,secondLog,firstLog];
     const transitions={
       retry:()=>({stage:'ready',canStart:true,retryable:false,detail:''}),
@@ -1180,7 +1181,8 @@ try{
   // writes. Control the external package provider and intercept the installer.
   await desktop.evaluate(({app,BrowserWindow},{availableVersion,releaseNotes})=>{
     const window=BrowserWindow.getAllWindows()[0];
-    const appRequire=process.getBuiltinModule('module').createRequire(app.getAppPath()+'/electron/main.cjs');
+    const {join}=process.getBuiltinModule('node:path');
+    const appRequire=process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(),'electron','main.cjs'));
     const {ManualUpdates}=appRequire('./updates.cjs');
     const check=ManualUpdates.prototype.check;
     let update,reply,completeDownload;
