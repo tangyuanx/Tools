@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('desktop',{
   config:()=>call('config'),openFiles:()=>call('open'),saveFile:(id,text)=>call('save',id,text),closeFile:id=>call('close-file',id),
   togglePin:()=>call('pin'),openAccessibility:()=>call('accessibility'),pickTarget:options=>call('pick',options),cancelPick:()=>call('cancel-pick'),
   minimize:()=>call('window-minimize'),toggleMaximize:()=>call('window-maximize'),closeWindow:()=>call('window-close'),
+  copyText:text=>call('copy-text',text),
   start:options=>call('start',options),pause:()=>call('pause'),resume:()=>call('resume'),stop:()=>call('stop'),closeResponse:(value,activeId)=>call('close-response',value,activeId),
   checkUpdate:()=>call('update-check'),downloadUpdate:()=>call('update-download'),installUpdate:()=>call('update-install'),openUpdatePage:()=>call('update-page'),onUpdate:callback=>listen('update',callback),
   saveSchedule:value=>call('schedule-save',value),scheduleAction:(id,action)=>call('schedule-action',id,action),releaseScheduleDraft:()=>call('schedule-draft-release'),onSchedules:callback=>listen('schedules',callback),

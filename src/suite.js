@@ -1,67 +1,118 @@
 import {bindTargetDrag} from './target-drag.js';
 
 const tools=[
-  {id:'command',name:'命令定向',english:'Cmd Send',group:'设备调试',icon:'terminal',pinned:true},
-  {id:'collector',name:'日志采集',english:'Log Collector',group:'日志处理',icon:'file',pinned:true},
+  {id:'command',name:'命令定向',english:'Cmd Send',group:'设备调试',description:'向绑定终端单次、循环或定时发送命令',icon:'commandTool'},
+  {id:'collector',name:'日志采集',english:'Log Collector',group:'日志处理',description:'按起止边界增量采集 MobaXterm 会话日志',icon:'logTool'},
 ];
+const MAX_PINNED=6;
+const PINNED_KEY='tools-suite-pinned';
+const DRAWER_KEY='tools-suite-drawer';
 const $=id=>document.getElementById(id);
 
-export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHelp}){
+function readPreference(key,fallback){
+  try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}
+}
+function savePreference(key,value){
+  try{localStorage.setItem(key,JSON.stringify(value));}catch{}
+}
+
+export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHelp,showSettings,platform,toolActivity}){
+  const shell=document.querySelector('.suite-shell');
+  const sheetWrap=document.querySelector('.sheet-wrap');
+  const rail=$('navRail');
+  const drawerToggle=$('drawerToggle');
+  const scrim=$('drawerScrim');
+  const wide=matchMedia('(min-width: 980px)');
+  const shortcuts=$('toolShortcuts');
   const catalog=$('toolCatalog');
   const search=$('toolSearch');
-  const shortcuts=$('toolShortcuts');
   const listing=$('toolCatalogList');
+  const empty=$('toolCatalogEmpty');
+  const catalogTriggers=[$('titleSwitcher'),$('toolCatalogButton')];
+  const shortcut=platform==='darwin'?'⌘K':'Ctrl+K';
+  const toolIds=tools.map(tool=>tool.id);
+  const savedPins=readPreference(PINNED_KEY,toolIds);
+  let pinnedIds=Array.isArray(savedPins)?[...new Set(savedPins)].filter(id=>toolIds.includes(id)).slice(0,MAX_PINNED):toolIds;
+  if(!pinnedIds.length)pinnedIds=toolIds;
+  let drawerOpen=readPreference(DRAWER_KEY,false)===true;
   let active=tools[0];
-  let commandRunning=false;
-  let collectorRunning=false;
+  const running={command:Boolean(toolActivity?.command),collector:false};
+  let backgroundTool;
+  let visiblePicks=[];
+  let catalogIndex=0;
 
-  function entry(tool){
+  function createEntry(tool){
     const tab=document.createElement('button');
-    const item=document.createElement('button');
-    tab.type=item.type='button';
+    tab.type='button';
     tab.className='suite-tool-button';
-    item.className='suite-catalog-item';
     tab.id=tool.id+'Tab';
-    tab.title=tool.name;
+    tab.dataset.toolId=tool.id;
     tab.setAttribute('aria-label',tool.name);
     tab.setAttribute('role','tab');
     tab.setAttribute('aria-controls',tool.id+'View');
-    tab.innerHTML=icon(tool.icon)+'<span class="suite-dot" hidden></span>';
-    item.innerHTML=icon(tool.icon);
-    const label=document.createElement('span');
-    label.textContent=tool.name;
-    const dot=document.createElement('span');
-    dot.className='suite-dot';
-    dot.hidden=true;
-    item.append(label,dot);
-    tab.onclick=()=>activate(tool);
-    item.onclick=()=>{
+    tab.innerHTML=icon(tool.icon)+'<span class="rail-label"></span><span class="suite-dot rail-dot" aria-hidden="true" hidden></span><span class="rail-tip" aria-hidden="true"></span>';
+    tab.querySelector('.rail-label').textContent=tool.name;
+    tab.addEventListener('click',()=>activateFromRail(tool));
+
+    const row=document.createElement('div');
+    row.className='suite-catalog-row';
+    row.innerHTML='<button class="suite-catalog-item" type="button"><span class="catalog-text"><span class="catalog-name"><span></span><span class="catalog-live" hidden>运行中</span></span><span class="catalog-desc"></span></span></button><button class="catalog-pin" type="button"></button>';
+    const pick=row.querySelector('.suite-catalog-item');
+    pick.insertAdjacentHTML('afterbegin',icon(tool.icon));
+    pick.querySelector('.catalog-name > span').textContent=tool.name;
+    pick.querySelector('.catalog-desc').textContent=tool.description;
+    pick.addEventListener('click',()=>{
       activate(tool);
-      catalog.hidePopover();
-      tab.focus();
-    };
-    shortcuts.append(tab);
-    return {tool,tab,item,dots:[tab.lastElementChild,dot]};
+      catalog.close();
+      tab.focus({preventScroll:true});
+    });
+    const pin=row.querySelector('.catalog-pin');
+    pin.innerHTML=icon('pin');
+    pin.addEventListener('click',()=>togglePin(tool));
+    return {tool,tab,row,pick,pin};
   }
 
-  const entries=tools.map(entry);
-  if(entries.length<6){
-    listing.append(...entries.map(({item})=>item));
-  }else{
-    for(const group of new Set(tools.map(tool=>tool.group))){
-      const section=document.createElement('section');
-      const heading=document.createElement('h3');
-      heading.textContent=group;
-      section.className='suite-catalog-group';
-      section.append(heading,...entries.filter(entry=>entry.tool.group===group).map(entry=>entry.item));
-      listing.append(section);
+  function syncDrawer(){
+    shell.classList.toggle('drawer-open',drawerOpen);
+    scrim.hidden=!drawerOpen||wide.matches;
+    sheetWrap.inert=!scrim.hidden;
+    const label=drawerOpen?'收起侧栏':'展开侧栏';
+    drawerToggle.title=label;
+    drawerToggle.setAttribute('aria-label',label);
+    drawerToggle.setAttribute('aria-expanded',String(drawerOpen));
+  }
+
+  function setDrawer(open){
+    drawerOpen=open;
+    savePreference(DRAWER_KEY,open);
+    syncDrawer();
+  }
+
+  const entries=new Map(tools.map(tool=>[tool.id,createEntry(tool)]));
+
+  function renderRail(){
+    // Keep the selected tab reachable when its tool is no longer pinned.
+    const ids=pinnedIds.includes(active.id)?pinnedIds:[...pinnedIds,active.id];
+    shortcuts.replaceChildren(...ids.map(id=>entries.get(id).tab));
+    for(const {tool,tab} of entries.values()){
+      const selected=tool===active;
+      tab.tabIndex=selected?0:-1;
+      tab.setAttribute('aria-selected',String(selected));
     }
   }
 
-  const collector=initCollector({desktop,icon,toast,showLogHelp,setRunning:value=>{
-    collectorRunning=value;
-    showRunning();
-  }});
+  function renderActivity(){
+    for(const {tool,tab,row} of entries.values()){
+      tab.querySelector('.rail-dot').hidden=!running[tool.id];
+      tab.querySelector('.rail-tip').textContent=tool.name+(running[tool.id]?' · 运行中':'');
+      if(running[tool.id])tab.setAttribute('aria-description','任务正在运行');
+      else tab.removeAttribute('aria-description');
+      row.querySelector('.catalog-live').hidden=!running[tool.id];
+    }
+    backgroundTool=tools.find(tool=>tool!==active&&running[tool.id]);
+    $('bgChip').hidden=!backgroundTool;
+    $('bgChipText').textContent=backgroundTool?`后台 · ${backgroundTool.name}运行中`:'';
+  }
 
   function activate(tool){
     if(active!==tool){
@@ -71,73 +122,262 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     active=tool;
     document.body.dataset.tool=tool.id;
     $('activeToolName').textContent=tool.name;
-    for(const {tool:other,tab,item} of entries){
-      const selected=other===tool;
-      $(other.id+'View').hidden=!selected;
-      tab.hidden=!selected&&!other.pinned;
-      tab.tabIndex=selected?0:-1;
-      tab.setAttribute('aria-selected',String(selected));
-      if(selected)item.setAttribute('aria-current','page');
-      else item.removeAttribute('aria-current');
+    for(const entry of entries.values()){
+      const selected=entry.tool===tool;
+      $(entry.tool.id+'View').hidden=!selected;
+      entry.row.classList.toggle('active',selected);
     }
+    renderRail();
+    renderActivity();
     if(tool.id==='command')showCommand();
-    showRunning();
   }
 
-  function showRunning(){
-    const background=[];
-    for(const {tool,tab,item,dots} of entries){
-      const busy=tool.id==='command'?commandRunning:tool.id==='collector'&&collectorRunning;
-      for(const dot of dots)dot.hidden=!busy;
-      for(const button of [tab,item]){
-        if(busy)button.setAttribute('aria-description','任务正在运行');
-        else button.removeAttribute('aria-description');
-      }
-      if(busy&&active!==tool)background.push(tool.name);
+  function activateFromRail(tool){
+    activate(tool);
+    if(drawerOpen&&!wide.matches)setDrawer(false);
+    entries.get(tool.id).tab.focus({preventScroll:true});
+  }
+
+  function togglePin(tool){
+    const pinned=pinnedIds.includes(tool.id);
+    if(pinned&&pinnedIds.length===1)return toast('左侧栏至少保留 1 个工具');
+    if(!pinned&&pinnedIds.length>=MAX_PINNED)return toast(`最多固定 ${MAX_PINNED} 个常用工具`);
+    pinnedIds=pinned?pinnedIds.filter(id=>id!==tool.id):[...pinnedIds,tool.id];
+    savePreference(PINNED_KEY,pinnedIds);
+    renderRail();
+    renderCatalogPins();
+  }
+
+  function renderCatalogPins(){
+    for(const {tool,pin} of entries.values()){
+      const pinned=pinnedIds.includes(tool.id);
+      const action=pinned?'取消固定':'固定到左侧栏';
+      pin.setAttribute('aria-pressed',String(pinned));
+      pin.setAttribute('aria-label',`${action} · ${tool.name}`);
+      pin.title=action;
     }
-    const message=background.length?background.join('、')+'在后台运行':'';
-    $('backgroundDot').hidden=!message;
-    $('backgroundDot').title=message;
-    if($('backgroundStatus').textContent!==message)$('backgroundStatus').textContent=message;
+    $('toolCatalogStats').textContent=`共 ${tools.length} 个工具 · 已固定 ${pinnedIds.length}/${MAX_PINNED}`;
   }
 
-  function filter(){
+  function highlightCatalog(index,scroll=false){
+    catalogIndex=index;
+    visiblePicks.forEach((pick,i)=>pick.closest('.suite-catalog-row').classList.toggle('focused',i===index));
+    if(scroll){
+      const pick=visiblePicks[index];
+      pick.scrollIntoView({block:'nearest'});
+      if(document.activeElement===search)$('toolCatalogSelection').textContent=pick.querySelector('.catalog-name > span').textContent;
+    }
+  }
+
+  function renderCatalog(reset=false){
+    const focus=document.activeElement;
+    const previous=reset?null:visiblePicks[catalogIndex];
     const words=search.value.trim().toLowerCase().split(/\s+/);
-    for(const {tool,item} of entries){
-      const text=[tool.name,tool.english,tool.group].join(' ').toLowerCase();
-      item.hidden=!words.every(word=>text.includes(word));
+    const matches=tools.filter(tool=>words.every(word=>
+      [tool.name,tool.english,tool.group,tool.description].join(' ').toLowerCase().includes(word)));
+    const groups=new Map();
+    if(matches.some(tool=>running[tool.id]))groups.set('正在运行',[]);
+    for(const tool of matches){
+      const group=running[tool.id]?'正在运行':tool.group;
+      if(!groups.has(group))groups.set(group,[]);
+      groups.get(group).push(entries.get(tool.id));
     }
-    for(const group of listing.querySelectorAll('.suite-catalog-group')){
-      group.hidden=!group.querySelector('.suite-catalog-item:not([hidden])');
+    listing.replaceChildren(empty);
+    empty.hidden=matches.length>0;
+    visiblePicks=[];
+    for(const [label,members] of groups){
+      const section=document.createElement('section');
+      const heading=document.createElement('h3');
+      heading.className='catalog-group';
+      heading.append(label);
+      const count=document.createElement('span');
+      count.textContent=members.length;
+      heading.append(count);
+      section.append(heading,...members.map(({row})=>row));
+      listing.append(section);
+      visiblePicks.push(...members.map(({pick})=>pick));
     }
-    $('toolCatalogEmpty').hidden=entries.some(({item})=>!item.hidden);
+    renderCatalogPins();
+    highlightCatalog(Math.max(0,visiblePicks.indexOf(previous)));
+    if(listing.contains(focus))focus.focus({preventScroll:true});
   }
 
-  function step(event,visible){
-    const index=visible.indexOf(event.target);
-    const choices={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:visible.length-1};
-    if(index<0||!Object.hasOwn(choices,event.key))return null;
-    event.preventDefault();
-    const next=visible[(choices[event.key]+visible.length)%visible.length];
-    next.focus();
-    return next;
+  function openCatalog(){
+    search.value='';
+    $('toolCatalogSelection').textContent='';
+    renderCatalog(true);
+    catalog.showModal();
+    search.focus();
   }
 
-  shortcuts.onkeydown=event=>step(event,entries.filter(({tab})=>!tab.hidden).map(({tab})=>tab))?.click();
-  listing.onkeydown=event=>step(event,[...listing.querySelectorAll('.suite-catalog-item:not([hidden])')]);
-  search.oninput=filter;
-  search.onkeydown=event=>{
-    const first=listing.querySelector('.suite-catalog-item:not([hidden])');
-    if(!first||!['ArrowDown','Enter'].includes(event.key))return;
-    event.preventDefault();
-    first.focus();
-    if(event.key==='Enter')first.click();
-  };
-  catalog.addEventListener('toggle',event=>{
-    if(event.newState==='closed'&&search.value){search.value='';filter();}
+  function setRunning(id,value){
+    const busy=Boolean(value);
+    if(running[id]===busy)return;
+    running[id]=busy;
+    renderActivity();
+    if(catalog.open)renderCatalog();
+  }
+
+  const collector=initCollector({desktop,icon,toast,showLogHelp,setRunning:value=>setRunning('collector',value)});
+  desktop.onToolActivity?.(value=>setRunning('command',value.command));
+
+  catalogTriggers.forEach(button=>{
+    button.setAttribute('aria-keyshortcuts','Control+K Meta+K');
+    if(button.title)button.title+=` · ${shortcut}`;
+    button.addEventListener('click',openCatalog);
   });
-  desktop.onToolActivity?.(value=>{commandRunning=value.command;showRunning();});
+  document.querySelector('.catalog-shortcut').textContent=shortcut;
+  search.addEventListener('input',()=>{
+    $('toolCatalogSelection').textContent='';
+    renderCatalog(true);
+  });
+  catalog.addEventListener('click',event=>{if(event.target===catalog)catalog.close();});
+  catalog.addEventListener('keydown',event=>{
+    if(event.isComposing)return;
+    if(event.key==='Escape'){
+      event.preventDefault();
+      catalog.close();
+      return;
+    }
+    if(!visiblePicks.length)return;
+    const pick=event.target.closest('.suite-catalog-row')?.querySelector('.suite-catalog-item');
+    if(event.target!==search&&!pick)return;
+    if(event.key==='Enter'&&event.target===search){
+      event.preventDefault();
+      visiblePicks[catalogIndex].click();
+    }else if(['ArrowUp','ArrowDown'].includes(event.key)){
+      event.preventDefault();
+      const index=pick?visiblePicks.indexOf(pick):catalogIndex;
+      highlightCatalog((index+(event.key==='ArrowDown'?1:-1)+visiblePicks.length)%visiblePicks.length,true);
+      if(pick)visiblePicks[catalogIndex].focus();
+    }
+  });
+  catalog.addEventListener('focusin',event=>{
+    const pick=event.target.closest('.suite-catalog-row')?.querySelector('.suite-catalog-item');
+    if(pick)highlightCatalog(visiblePicks.indexOf(pick));
+  });
+  shortcuts.addEventListener('keydown',event=>{
+    const tabs=[...shortcuts.children];
+    const index=tabs.indexOf(event.target);
+    const choices={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:tabs.length-1};
+    if(index<0||!Object.hasOwn(choices,event.key))return;
+    event.preventDefault();
+    tabs[(choices[event.key]+tabs.length)%tabs.length].click();
+  });
+
+  drawerToggle.addEventListener('click',()=>setDrawer(!drawerOpen));
+  scrim.addEventListener('click',()=>{setDrawer(false);drawerToggle.focus();});
+  wide.addEventListener('change',syncDrawer);
+  $('railSettingsButton').addEventListener('click',showSettings);
+  $('bgChip').addEventListener('click',()=>{if(backgroundTool)activate(backgroundTool);});
+  document.addEventListener('keydown',event=>{
+    if(event.isComposing)return;
+    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
+      if(document.querySelector('dialog[open]:not(#toolCatalog)')||event.repeat)return;
+      event.preventDefault();
+      if(catalog.open)catalog.close();
+      else openCatalog();
+    }else if(event.key==='Escape'&&drawerOpen&&!wide.matches&&!document.querySelector('dialog[open], :popover-open')){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setDrawer(false);
+      drawerToggle.focus();
+    }
+  },true);
+
+  bindRailReorder(rail,shortcuts,()=>pinnedIds,(fromId,toId,after)=>{
+    const reordered=pinnedIds.filter(id=>id!==fromId);
+    reordered.splice(reordered.indexOf(toId)+(after?1:0),0,fromId);
+    pinnedIds=reordered;
+    savePreference(PINNED_KEY,pinnedIds);
+    renderRail();
+    entries.get(fromId).tab.focus({preventScroll:true});
+  });
+  syncDrawer();
   activate(active);
+}
+
+function bindRailReorder(rail,shortcuts,getPinned,onReorder){
+  let drag;
+  let suppressClick;
+  shortcuts.addEventListener('pointerdown',event=>{
+    suppressClick=null;
+    const source=event.target.closest('[data-tool-id]');
+    if(drag||event.button!==0||!event.isPrimary||!source||!getPinned().includes(source.dataset.toolId))return;
+    drag={source,id:event.pointerId,x:event.clientX,y:event.clientY};
+  });
+  shortcuts.addEventListener('click',event=>{
+    if(event.detail&&suppressClick?.contains(event.target)){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      suppressClick=null;
+    }
+  },true);
+
+  function clearDrop(){
+    drag.target?.classList.remove('drop-before','drop-after');
+    drag.target=null;
+  }
+
+  function finish(){
+    const ended=drag;
+    clearDrop();
+    drag=null;
+    if(!ended.ghost)return;
+    ended.ghost.remove();
+    ended.source.classList.remove('dragging');
+    rail.classList.remove('is-reordering');
+    if(ended.source.hasPointerCapture(ended.id))ended.source.releasePointerCapture(ended.id);
+  }
+
+  window.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId)return;
+    if(!drag.ghost){
+      if(Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<=5)return;
+      const rect=drag.source.getBoundingClientRect();
+      drag.offsetX=drag.x-rect.left;
+      drag.offsetY=drag.y-rect.top;
+      drag.ghost=document.createElement('div');
+      drag.ghost.className='suite-tool-button rail-ghost';
+      drag.ghost.setAttribute('aria-hidden','true');
+      drag.ghost.innerHTML=drag.source.innerHTML;
+      drag.ghost.style.width=rect.width+'px';
+      rail.append(drag.ghost);
+      drag.source.setPointerCapture(drag.id);
+      drag.source.classList.add('dragging');
+      rail.classList.add('is-reordering');
+      suppressClick=drag.source;
+    }
+    drag.ghost.style.left=event.clientX-drag.offsetX+'px';
+    drag.ghost.style.top=event.clientY-drag.offsetY+'px';
+    clearDrop();
+    const bounds=rail.getBoundingClientRect();
+    if(event.clientX<bounds.left-8||event.clientX>bounds.right+8)return;
+    for(const tab of shortcuts.children){
+      if(tab===drag.source||!getPinned().includes(tab.dataset.toolId))continue;
+      const rect=tab.getBoundingClientRect();
+      if(event.clientY<rect.top-4||event.clientY>rect.bottom+4)continue;
+      drag.target=tab;
+      drag.after=event.clientY>rect.top+rect.height/2;
+      tab.classList.add(drag.after?'drop-after':'drop-before');
+      break;
+    }
+  });
+  window.addEventListener('pointerup',event=>{
+    if(drag?.id!==event.pointerId)return;
+    const {source,target,after}=drag;
+    finish();
+    if(target)onReorder(source.dataset.toolId,target.dataset.toolId,after);
+  });
+  window.addEventListener('pointercancel',event=>{if(drag?.id===event.pointerId)finish();});
+  window.addEventListener('blur',()=>{if(drag)finish();});
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&drag?.ghost){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      finish();
+    }
+  },true);
 }
 
 function formatBytes(value){
@@ -194,7 +434,6 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
     $('logElapsed').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
     $('logSaved').hidden=!saved;
     $('logSavedName').textContent=saved.split(/[\\/]/).at(-1);
-    $('logFooterIndicator').classList.toggle('running',running);
     const footer=picking?'正在拖选会话':stage;
     if($('logFooterStatus').textContent!==footer)$('logFooterStatus').textContent=footer;
     $('logFooterSession').textContent=state.session?'MobaXterm · '+state.session:'';

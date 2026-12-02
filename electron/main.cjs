@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,Menu,shell,net,clipboard}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,Menu,shell,net,clipboard,screen}=require('electron');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
@@ -23,7 +23,8 @@ const page=pathToFileURL(path.join(__dirname,'../src/index.html')).href;
 function cancelPick(){pickEpoch++;if(!picker)return;clearInterval(picker.timer);picker.resolve({cancelled:true});picker=null;}
 function releaseDraft(){if(draftTarget){backend.release(draftTarget.id);draftTarget=null;}}
 function emit(channel,data){if(win&&!win.isDestroyed())win.webContents.send(channel,data);}
-function emitToolActivity(){emit('desktop:tool-activity',{command:!!queue.run||schedules.snapshot().some(job=>job.enabled)});}
+function commandRunning(){return Boolean(queue.run&&!queue.run.paused)||schedules.snapshot().some(job=>job.status==='running');}
+function emitToolActivity(){emit('desktop:tool-activity',{command:commandRunning()});}
 function windowState(){return {maximized:win.isMaximized(),fullscreen:win.isFullScreen(),pinned:win.isAlwaysOnTop()};}
 function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
   if(event.sender!==win?.webContents||event.senderFrame?.url!==page)throw new Error('无法识别请求来源');
@@ -43,20 +44,24 @@ function logIdle(){
   if(log.state.active)throw new Error('请先停止采集');
 }
 async function requestClose(reason='quit'){
-  if(closing)return;
+  if(closing)return false;
   if(log.busy){
     await dialog.showMessageBox(win,{type:'info',message:'操作完成后可关闭'});
-    return;
+    return false;
   }
   closing=true;closeReason=reason;cancelPick();
   try{
-    if(log.state.active){
-      const confirm=await dialog.showMessageBox(win,{type:'question',message:'正在采集',
-        detail:reason==='update'?'升级将停止采集并保存日志，确定继续吗？':'退出将停止采集并保存日志，确定退出吗？',
+    const capturing=log.state.active;
+    const sending=reason==='update'&&(queue.run||schedules.snapshot().some(job=>job.enabled));
+    if(capturing||sending){
+      const work=[capturing?'停止采集并保存日志':null,sending?'停止发送任务':null].filter(Boolean).join('、');
+      const confirm=await dialog.showMessageBox(win,{type:'question',message:reason==='update'?'确定升级并重启？':'正在采集',
+        detail:reason==='update'?`升级将${work}，确定继续吗？`:'退出将停止采集并保存日志，确定退出吗？',
         buttons:['取消','继续'],defaultId:0,cancelId:0,noLink:true});
-      if(confirm.response!==1){closing=false;closeReason=null;return;}
+      if(confirm.response!==1){closing=false;closeReason=null;return false;}
     }
     await Promise.all([queue?.stop(),schedules?.stopAll()]);emit('desktop:request-close',{reason});
+    return true;
   }catch(error){closing=false;closeReason=null;schedules?.reopen();throw error;}
 }
 app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.show();win.focus();}});
@@ -76,7 +81,22 @@ app.whenReady().then(async()=>{
   restored=await restoreSession(sessionFile,files);
   const preferences=await readSettings(windowSettings);
   const legacyWindow=process.platform==='win32'?await readSettings(path.join(process.env.APPDATA||app.getPath('appData'),'LogCollector','config.json')):{};
-  let pinWrite=Promise.resolve();
+  let windowWrite=Promise.resolve(),windowSaveTimer;
+  function saveWindow(){
+    clearTimeout(windowSaveTimer);
+    const snapshot={...preferences,pinned:win.isAlwaysOnTop(),bounds:win.getNormalBounds()};
+    const save=windowWrite.then(async()=>{
+      const temp=windowSettings+'.tmp';
+      await fs.writeFile(temp,JSON.stringify(snapshot));
+      await fs.rename(temp,windowSettings);
+    });
+    windowWrite=save.catch(()=>{});
+    return save;
+  }
+  function scheduleWindowSave(){
+    clearTimeout(windowSaveTimer);
+    windowSaveTimer=setTimeout(()=>void saveWindow().catch(error=>console.warn('无法保存窗口位置',error.code)),250);
+  }
   const updater=process.platform==='win32'&&app.isPackaged?require('electron-updater').autoUpdater:null;
   if(updater)updater.installDirectory=path.dirname(app.getPath('exe'));
   updates=new ManualUpdates({updater,version:app.getVersion(),packaged:app.isPackaged,
@@ -89,7 +109,13 @@ app.whenReady().then(async()=>{
   schedules.on('groups',groups=>emit('desktop:schedule-groups',groups));
   log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json')});
   log.on('state',state=>emit('desktop:log-state',state));
-  win=new BrowserWindow({width:1100,height:760,minWidth:680,minHeight:440,title:'工具工作台',icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#f7f8f7',show:false,frame:false,
+  const saved=preferences.bounds??preferences;
+  const width=Number.isInteger(saved.width)?Math.max(560,saved.width):820;
+  const height=Number.isInteger(saved.height)?Math.max(440,saved.height):680;
+  const position={x:saved.x,y:saved.y};
+  const visible=Number.isInteger(saved.x)&&Number.isInteger(saved.y)&&screen.getAllDisplays().some(({workArea:r})=>
+    saved.x<=r.x+r.width-48&&saved.x+width>=r.x+48&&saved.y>=r.y&&saved.y<=r.y+r.height-40);
+  win=new BrowserWindow({width,height,...(visible?position:{}),minWidth:560,minHeight:440,title:'工具工作台',icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#f4f4f4',show:false,frame:false,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
   if((preferences.pinned??legacyWindow.always_on_top)===true)win.setAlwaysOnTop(true);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
@@ -99,9 +125,11 @@ app.whenReady().then(async()=>{
   win.webContents.on('did-finish-load',()=>backend.setExcludedPids([win.webContents.getOSProcessId()]));
   win.once('ready-to-show',()=>win.show());
   win.on('close',event=>{if(!approvedClose){event.preventDefault();requestClose().catch(error=>dialog.showErrorBox('无法退出',error.message));}});
-  win.on('closed',()=>{cancelPick();log.close();backend.dispose();win=null;app.quit();});
+  win.on('closed',()=>{clearTimeout(windowSaveTimer);cancelPick();log.close();backend.dispose();win=null;app.quit();});
+  for(const event of ['move','resize'])win.on(event,scheduleWindowSave);
   for(const event of ['maximize','unmaximize','enter-full-screen','leave-full-screen'])win.on(event,()=>emit('desktop:window-state',windowState()));
-  handle('desktop:config',()=>({platform:process.platform,version:app.getVersion(),accessibility:backend.permission(),window:windowState(),update:updates.snapshot(),session:restored,schedules:schedules.snapshot(),scheduleGroups:schedules.groupSnapshot()}));
+  handle('desktop:config',()=>({platform:process.platform,version:app.getVersion(),accessibility:backend.permission(),window:windowState(),update:updates.snapshot(),session:restored,schedules:schedules.snapshot(),scheduleGroups:schedules.groupSnapshot(),toolActivity:{command:commandRunning()}}));
+  handle('desktop:copy-text',text=>clipboard.writeText(String(text ?? '')));
   handle('desktop:window-minimize',()=>win.minimize());
   handle('desktop:window-maximize',()=>{
     if(win.isFullScreen())win.setFullScreen(false);
@@ -131,13 +159,7 @@ app.whenReady().then(async()=>{
     const pinned=!win.isAlwaysOnTop();
     win.setAlwaysOnTop(pinned);
     emit('desktop:window-state',windowState());
-    const save=pinWrite.then(async()=>{
-      const temp=windowSettings+'.tmp';
-      await fs.writeFile(temp,JSON.stringify({pinned}));
-      await fs.rename(temp,windowSettings);
-    });
-    pinWrite=save.catch(()=>{});
-    await save;
+    await saveWindow();
     return pinned;
   });
   handle('desktop:accessibility',async()=>{
@@ -253,7 +275,7 @@ app.whenReady().then(async()=>{
     if(!closing)throw new Error('退出请求已取消');
     finalizingClose=true;
     try{
-      await Promise.all([queue.stop(),schedules.stopAll(),pinWrite]);
+      await Promise.all([queue.stop(),schedules.stopAll(),saveWindow().catch(error=>console.warn('无法保存窗口位置',error.code))]);
       await saveSession(sessionFile,files,activeId);
       if(log.state.active)await log.request('stop');
       approvedClose=true;
