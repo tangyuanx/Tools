@@ -44,32 +44,66 @@
   <main class="sheet-wrap">
     <div class="sheet">
     <section class="app-window suite-tool-panel" id="commandView" role="tabpanel" aria-labelledby="commandTab">
-  <header class="toolbar">
-    <button id="targetButton" class="target-button" title="按住后直接拖到目标输入区释放，无需长按等待；Windows MobaXterm 可拖到会话显示区" aria-label="选择发送目标"><span data-icon="crosshair"></span><span class="target-text"><span id="targetLabel">选择目标</span><span id="targetSession" class="target-session" hidden></span></span><span id="targetTag" class="tiny-tag">未绑定</span></button>
-    <span class="toolbar-divider"></span>
-    <div class="file-control"><button id="fileButton" class="file-button" aria-haspopup="menu" aria-expanded="false"><span data-icon="file"></span><span id="fileName">未打开文件</span><span class="chevron" data-icon="chevron"></span></button><div id="fileMenu" class="file-menu" role="menu" hidden></div></div>
-  </header>
-  <div class="workspace">
-    <nav class="scene-sidebar" aria-label="场景目录"><div id="sceneList" class="scene-list"></div><p id="sceneEmpty" class="scene-empty" hidden>暂无场景</p></nav>
-    <section id="editorArea" class="editor-area" aria-label="命令编辑器">
-      <div id="findBar" class="find-bar" hidden><span data-icon="search"></span><input id="findInput" aria-label="查找文本" placeholder="查找文本…"><span id="findCount" class="find-count" role="status" aria-live="polite" aria-atomic="true">0 / 0</span><button id="findPrevious" class="icon-button" aria-label="上一处匹配" title="上一处 · Shift+Enter" data-icon="up" disabled></button><button id="findNext" class="icon-button" aria-label="下一处匹配" title="下一处 · Enter" data-icon="down" disabled></button><button id="findClose" class="icon-button" aria-label="关闭查找" title="关闭 · Esc" data-icon="close"></button></div>
-      <div id="editorScroller" class="editor-scroller"><div id="editorCanvas" class="editor-canvas"><div id="currentLine" class="current-line" aria-hidden="true"></div><div id="findLine" class="find-line" aria-hidden="true" hidden></div><pre id="syntaxText" class="syntax-text" aria-hidden="true"></pre><textarea id="editor" class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" aria-label="TXT 命令文本"></textarea></div></div>
-      <div id="emptyState" class="empty-state" hidden><span data-icon="file"></span><p>从顶部文件菜单打开 TXT</p></div>
-    </section>
-    <aside class="action-sidebar" aria-label="发送操作">
-      <div class="send-controls">
-        <button id="sendButton" class="send-button" disabled><span data-icon="send"></span><span id="sendLabel">发送</span></button>
-        <button id="repeatButton" class="repeat-button secondary-button" disabled><span data-icon="repeat"></span><span id="repeatLabel">重复发送</span></button>
-        <div id="runControls" class="run-controls" hidden>
-          <button id="pauseButton" class="secondary-button"><span data-icon="pause"></span><span id="pauseLabel">暂停</span></button>
-          <button id="stopButton" class="secondary-button"><span data-icon="stop"></span><span>停止</span></button>
+      <header class="sheet-header">
+        <div class="command-docs">
+          <button id="sceneToggle" class="command-button command-icon" type="button" aria-label="场景" aria-controls="scenePane" aria-expanded="true" title="收起场景目录" data-icon="scenePane"></button>
+          <div class="doc-wrap">
+            <button id="fileButton" class="doc-trigger" type="button" aria-haspopup="dialog" aria-controls="fileMenu" aria-expanded="false" title="切换、管理或打开 TXT 文件 (Ctrl+O)">
+              <span class="d-ico" data-icon="document"></span>
+              <span class="d-name" id="fileName">未打开文件</span>
+              <span class="d-dirty" id="dirtyDot" role="img" aria-label="未保存修改" title="未保存修改" hidden></span>
+              <span class="d-cnt" id="openFileCount" hidden></span>
+              <span class="d-chev" data-icon="down"></span>
+            </button>
+            <div id="fileMenu" class="doc-popover" role="dialog" aria-label="切换 TXT 文件" hidden>
+              <label class="doc-pop-head"><span data-icon="search"></span><input type="search" id="docSearch" aria-label="筛选已打开的 TXT 文件" placeholder="筛选已打开的 TXT 文件…" autocomplete="off"></label>
+              <div id="docList" class="doc-pop-list"></div>
+              <div class="doc-pop-foot"><button class="command-button command-primary" id="openFilesButton" type="button">打开 TXT 文件…</button></div>
+            </div>
+          </div>
         </div>
+        <div class="command-actions">
+          <button id="findToggle" class="command-button command-icon" type="button" aria-label="查找文本" aria-controls="findBar" aria-expanded="false" title="查找文本 (Ctrl+F)" data-icon="search" disabled></button>
+          <button id="schedulesButton" class="command-button" type="button" aria-label="定时发送" aria-haspopup="dialog" aria-controls="schedulesDialog" title="多目标定时发送"><span data-icon="clock"></span><span>定时</span><span id="scheduleActiveCount" class="count-pill" hidden></span></button>
+          <button id="saveButton" class="command-button" type="button" title="保存 (Ctrl+S)" disabled>保存</button>
+          <div id="idleActions" class="send-actions">
+            <button id="repeatButton" class="command-button command-repeat" type="button" title="按设置的轮数或循环重复发送" disabled><span id="repeatLabel">循环</span></button>
+            <button id="sendButton" class="command-button command-primary" type="button" title="发送当前行或所选内容 (Ctrl+Enter)" disabled><span data-icon="send"></span><span>发送</span></button>
+          </div>
+          <div id="runControls" class="send-actions" hidden>
+            <button id="pauseButton" class="command-button command-repeat" type="button"><span id="pauseLabel">暂停</span></button>
+            <button id="stopButton" class="command-button command-primary" type="button">停止</button>
+          </div>
+        </div>
+        <div class="send-progress" id="sendProgress" aria-hidden="true" hidden></div>
+      </header>
+      <div class="cmd-body">
+        <nav id="scenePane" class="scene-pane" aria-label="场景目录" hidden>
+          <div class="scene-cap"><span>场景目录</span><span id="sceneCount">0</span></div>
+          <div id="sceneList" class="scene-list"></div>
+          <p id="sceneEmpty" class="scene-empty" hidden>输入 [场景名] 自动生成目录</p>
+        </nav>
+        <section id="editorArea" class="editor-area" aria-label="命令编辑器">
+          <div id="findBar" class="find-pill" hidden><span data-icon="search"></span><input id="findInput" aria-label="查找文本" placeholder="查找命令…" autocomplete="off"><span id="findCount" class="find-count" role="status" aria-live="polite" aria-atomic="true">0 / 0</span><button id="findPrevious" class="command-button command-icon" aria-label="上一处匹配" title="上一处 · Shift+Enter" data-icon="up" disabled></button><button id="findNext" class="command-button command-icon" aria-label="下一处匹配" title="下一处 · Enter" data-icon="down" disabled></button><button id="findClose" class="command-button command-icon" aria-label="关闭查找" title="关闭 · Esc" data-icon="close"></button></div>
+          <div id="editorScroller" class="editor-scroller">
+            <div id="lineNumbers" class="gutter" aria-hidden="true"></div>
+            <div class="editor-canvas"><div id="currentLine" class="current-line" aria-hidden="true" hidden></div><pre id="syntaxText" class="syntax-text" aria-hidden="true"></pre><textarea id="editor" class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" aria-label="TXT 命令文本"></textarea></div>
+          </div>
+          <div id="emptyState" class="empty-state"><span data-icon="document"></span><span>未打开命令文件</span><button class="command-button command-repeat" id="emptyOpenFiles" type="button">打开 TXT 文件…</button></div>
+        </section>
       </div>
-      <button id="schedulesButton" class="secondary-button schedules-button"><span data-icon="repeat"></span><span>定时发送</span><span id="scheduleActiveCount" hidden></span></button>
-      <button id="settingsButton" class="rail-settings" title="发送设置"><span data-icon="sliders"></span><span>发送设置</span></button>
-    </aside>
-  </div>
-  <footer class="statusbar"><div class="status-group"><div class="status-message"><span id="statusIndicator" class="status-indicator"></span><span id="statusText" role="status" aria-live="polite">待选择目标</span></div><div class="editor-metadata"><span id="positionText">行 3，列 1</span><span id="selectionText" hidden></span><span class="meta-divider"></span><span id="encodingText">UTF-8</span><span id="newlineText">LF</span></div></div></footer>
+      <footer class="sheet-footer">
+        <div class="target-anchor unbound" id="targetAnchor">
+          <button id="targetButton" class="target-drag-zone" type="button" title="按住准星拖到目标输入区释放绑定" aria-label="选择发送目标"><span class="target-puck" data-icon="crosshair"></span><span class="target-tag">目标</span><span id="targetLabel" class="target-name">拖到目标窗口</span></button>
+          <button id="targetEdit" class="target-edit-btn" type="button" aria-label="编辑目标备注或查看帮助" aria-haspopup="dialog" aria-controls="targetDialog" title="编辑目标备注或查看帮助" data-icon="edit"></button>
+        </div>
+        <span id="commandStatus" class="foot-status" hidden><span id="statusIndicator" class="status-indicator" aria-hidden="true"></span><span id="statusText" role="status" aria-live="polite"></span></span>
+        <div class="foot-right">
+          <button id="settingsButton" class="foot-link" type="button" aria-haspopup="dialog" aria-controls="settingsDialog" title="打开发送设置"><span data-icon="preferences"></span>发送设置</button>
+          <span class="editor-metadata"><span id="positionText">行 1，列 1</span><span id="selectionText" hidden></span></span>
+          <span class="encoding-meta"><span id="encodingText">UTF-8</span> · <span id="newlineText">LF</span></span>
+        </div>
+      </footer>
     </section>
 <section class="app-window suite-tool-panel collector-view" id="collectorView" role="tabpanel" aria-labelledby="collectorTab" hidden>
   <header class="toolbar collector-toolbar">
@@ -176,8 +210,8 @@
   </div>
 
 </dialog>
-<dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle">发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>仅用于右侧「重复发送」按钮</p></div><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="primary-button" type="submit">完成</button></div></form></dialog>
-<dialog id="targetDialog" class="dialog target-dialog" aria-labelledby="targetTitle"><div class="dialog-heading"><div><h2 id="targetTitle">绑定其他应用的输入区</h2><p>按住顶部「选择目标」直接拖到目标输入区后释放，无需长按等待。Windows MobaXterm 可拖到会话显示区。</p></div><button class="icon-button" data-close="targetDialog" aria-label="取消选择" data-icon="close"></button></div><div id="targetNoteRow" class="target-note-row" hidden><label for="targetAlias">目标备注</label><input id="targetAlias" maxlength="80" placeholder="例如：会话1 · UART"><p>仅修改显示名称，发送仍固定到原输入区。</p></div><div class="help-content"><p>选择实际的文本框或终端输入区。Windows MobaXterm 可拖到目标会话页面的显示区或输入区，分屏时拖到具体那一格会话内。绑定后点击命令，或选择多行，再按发送。MobaXterm 会显示绑定会话的连接 IP 和端口；无法确认地址时保留会话名称。MobaXterm / PuTTY 绑定到具体终端，会话切换后仍发送到原会话。支持系统页签识别的其他终端会先恢复绑定页签；无法区分会话时会提示。目标关闭、发送中会话或焦点改变、权限不足时，会停止剩余任务。</p><p>Mac 首次使用需在系统设置的「辅助功能」中添加并允许本应用，然后退出并重新打开应用。</p></div><div class="dialog-footer"><button id="accessibilityButton" class="secondary-button">打开辅助功能设置</button><button class="primary-button" data-close="targetDialog">知道了</button></div></dialog>
+<dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle">发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>用于右上角「重复」或「循环」按钮</p></div><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="primary-button" type="submit">完成</button></div></form></dialog>
+<dialog id="targetDialog" class="dialog target-dialog" aria-labelledby="targetTitle"><div class="dialog-heading"><div><h2 id="targetTitle">绑定其他应用的输入区</h2><p>按住左下角「目标」准星，直接拖到目标输入区后释放，无需长按等待。Windows MobaXterm 可拖到会话显示区。</p></div><button class="icon-button" data-close="targetDialog" aria-label="取消选择" data-icon="close"></button></div><div id="targetNoteRow" class="target-note-row" hidden><label for="targetAlias">目标备注</label><input id="targetAlias" maxlength="80" placeholder="例如：会话1 · UART"><p>仅修改显示名称，发送仍固定到原输入区。</p></div><div class="help-content"><p>选择实际的文本框或终端输入区。Windows MobaXterm 可拖到目标会话页面的显示区或输入区，分屏时拖到具体那一格会话内。绑定后点击命令，或选择多行，再按发送。MobaXterm 会显示绑定会话的连接 IP 和端口；无法确认地址时保留会话名称。MobaXterm / PuTTY 绑定到具体终端，会话切换后仍发送到原会话。支持系统页签识别的其他终端会先恢复绑定页签；无法区分会话时会提示。目标关闭、发送中会话或焦点改变、权限不足时，会停止剩余任务。</p><p>Mac 首次使用需在系统设置的「辅助功能」中添加并允许本应用，然后退出并重新打开应用。</p></div><div class="dialog-footer"><button id="accessibilityButton" class="secondary-button">打开辅助功能设置</button><button class="primary-button" data-close="targetDialog">知道了</button></div></dialog>
 <dialog id="updateDialog" class="dialog update-dialog" aria-labelledby="updateTitle">
   <h2 id="updateTitle">版本与更新</h2>
   <div id="updateBody">
@@ -196,7 +230,7 @@
 </dialog>
 <dialog id="quitDialog" class="dialog close-dialog" aria-labelledby="quitTitle"><div class="dialog-heading"><div><h2 id="quitTitle">保存修改后退出？</h2><p id="quitDescription"></p></div></div><div class="close-actions"><button id="cancelQuit" class="secondary-button">取消退出</button><button id="discardQuit" class="secondary-button">不保存退出</button><button id="saveQuit" class="primary-button">保存并退出</button></div></dialog>
 <dialog id="closeDialog" class="dialog close-dialog" aria-labelledby="closeTitle"><div class="dialog-heading"><div><h2 id="closeTitle">保存文件修改？</h2><p id="closeDescription"></p></div></div><div class="close-actions"><button id="cancelClose" class="secondary-button">取消</button><button id="discardClose" class="secondary-button">不保存关闭</button><button id="saveClose" class="primary-button">保存并关闭</button></div></dialog>
-<dialog id="helpDialog" class="dialog help-dialog" aria-labelledby="helpTitle"><div class="dialog-heading"><div><h2 id="helpTitle">让命令，落在正确的位置</h2><p>命令定向工具 · 桌面版</p></div><button class="icon-button" data-close="helpDialog" aria-label="关闭说明" data-icon="close"></button></div><div class="help-content"><p>按住「选择目标」直接拖到目标后松开，点击命令或选中多行，再按发送。没有选区时，每次发送后会自动移到下一条有效命令。普通「发送」只发送一轮。点击右侧「重复发送」，按设置的指定轮数或持续循环发送当前命令或选区；字符间隔控制单条命令的输入速度，命令间隔控制相邻命令和跨轮等待。可随时暂停或停止。</p><p>「定时发送」支持多个独立任务。每个任务可绑定不同目标，倒计时后或在指定时间发送一次，并显示状态和剩余时间。暂停、编辑或删除仅影响该任务。系统睡眠错过的时间不会补发。每次启动只发送一轮全部指令。后台目标可同时发送，需要焦点的目标按整条指令排队。选择的指令保存为独立副本，标题、空行及整行注释会被忽略。请保持应用运行，重启后需重新绑定并启动。</p><dl><div><dt>保存当前文件</dt><dd><kbd>Ctrl S</kbd></dd></div><div><dt>发送当前内容</dt><dd><kbd>Ctrl Enter</kbd></dd></div><div><dt>查找文本</dt><dd><kbd>Ctrl F</kbd></dd></div><div><dt>关闭浮层 / 停止发送</dt><dd><kbd>Esc</kbd></dd></div></dl><div class="help-note">打开 UTF-8 TXT 支持多选；保存会写回原文件并保留原来的 BOM 和换行格式。发送时会固定当前目标与内容；暂停保留进度，停止取消剩余任务。Mac 需要辅助功能权限。不同终端的输入兼容性需要实际验证。</div></div><div class="dialog-footer"><span class="settings-footnote">不建立 SSH 或串口连接</span><button class="primary-button" data-close="helpDialog">知道了</button></div></dialog>
+<dialog id="helpDialog" class="dialog help-dialog" aria-labelledby="helpTitle"><div class="dialog-heading"><div><h2 id="helpTitle">让命令，落在正确的位置</h2><p>命令定向工具 · 桌面版</p></div><button class="icon-button" data-close="helpDialog" aria-label="关闭说明" data-icon="close"></button></div><div class="help-content"><p>按住左下角「目标」准星，直接拖到目标后松开，点击命令或选中多行，再按发送。没有选区时，每次发送后会自动移到下一条有效命令。普通「发送」只发送一轮。点击右上角「重复」或「循环」，按设置发送当前命令或选区；字符间隔控制单条命令的输入速度，命令间隔控制相邻命令和跨轮等待。可随时暂停或停止。</p><p>「定时发送」支持多个独立任务。每个任务可绑定不同目标，倒计时后或在指定时间发送一次，并显示状态和剩余时间。暂停、编辑或删除仅影响该任务。系统睡眠错过的时间不会补发。每次启动只发送一轮全部指令。后台目标可同时发送，需要焦点的目标按整条指令排队。选择的指令保存为独立副本，标题、空行及整行注释会被忽略。请保持应用运行，重启后需重新绑定并启动。</p><dl><div><dt>保存当前文件</dt><dd><kbd>Ctrl S</kbd></dd></div><div><dt>发送当前内容</dt><dd><kbd>Ctrl Enter</kbd></dd></div><div><dt>查找文本</dt><dd><kbd>Ctrl F</kbd></dd></div><div><dt>关闭浮层 / 停止发送</dt><dd><kbd>Esc</kbd></dd></div></dl><div class="help-note">打开 UTF-8 TXT 支持多选；保存会写回原文件并保留原来的 BOM 和换行格式。发送时会固定当前目标与内容；暂停保留进度，停止取消剩余任务。Mac 需要辅助功能权限。不同终端的输入兼容性需要实际验证。</div></div><div class="dialog-footer"><span class="settings-footnote">不建立 SSH 或串口连接</span><button class="primary-button" data-close="helpDialog">知道了</button></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
 </body></html>

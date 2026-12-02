@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,mkdir,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,mkdir,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,10 +13,13 @@ const temp=await mkdtemp(path.join(os.tmpdir(),'tools-workbench-'));
 const profile=path.join(temp,'profile');
 const evidence=path.join(root,'test-output','suite');
 const source=path.join(temp,'台架巡检.txt');
+const second=path.join(temp,'专项夹具','校验清单.txt');
 let desktop, child;
 try{
   await mkdir(profile,{recursive:true});
   await mkdir(evidence,{recursive:true});
+  await mkdir(path.dirname(second));
+  await writeFile(second,`[协作]\n# 注释\n// 注释\n; 注释\n\necho "校验" ${'x'.repeat(220)} 末尾词\n`);
   await writeFile(source,'[设备信息]\r\necho "设备状态"\r\n\r\n[接口]\r\necho "检查"\r\n');
   await writeFile(path.join(profile,'session.json'),JSON.stringify({paths:[source],active:source}));
   const env={...process.env};
@@ -33,6 +36,9 @@ try{
   page.setDefaultTimeout(15000);
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
+  page.on('console',message=>{
+    if(/Content Security Policy/i.test(message.text()))errors.push(message.text());
+  });
   const command=page.getByRole('tab',{name:'命令定向'});
   const collector=page.getByRole('tab',{name:'日志采集'});
   const editor=page.locator('#editor');
@@ -70,6 +76,290 @@ try{
   assert.deepEqual(await order(),['commandTab','collectorTab']);
   assert.equal(await page.evaluate(()=>localStorage.getItem('tools-suite-pinned')),'["command","collector"]');
   await drawer.click();
+  const view=page.locator('#commandView');
+  const header=view.locator('.sheet-header');
+  const footer=view.locator('.sheet-footer');
+  const fileButton=page.locator('.doc-trigger');
+  const docs=page.getByRole('dialog',{name:'切换 TXT 文件'});
+  const docSearch=docs.getByRole('searchbox');
+  const sceneToggle=page.getByRole('button',{name:'场景',exact:true});
+  const findBar=page.locator('.find-pill');
+  const settingsDialog=page.getByRole('dialog',{name:'发送设置'});
+  const target=footer.locator('.target-anchor');
+
+  assert.equal(await view.locator('.action-sidebar').count(),0);
+  assert.equal(await header.evaluate(el=>el.getBoundingClientRect().height),48);
+  assert.equal(await footer.evaluate(el=>el.getBoundingClientRect().height),44);
+  assert.equal(await sceneToggle.getAttribute('aria-expanded'),'true');
+  assert.equal(await sceneToggle.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+  const paletteColor=async(el,token)=>{
+    const probe=document.createElement('span');
+    probe.style.color=`var(${token})`;
+    el.append(probe);
+    const color=getComputedStyle(probe).color;
+    probe.remove();
+    getComputedStyle(el).backgroundColor;
+    await Promise.allSettled(el.getAnimations().map(animation=>animation.finished));
+    return [getComputedStyle(el).backgroundColor,color];
+  };
+  const assertBackground=async(locator,token)=>{
+    const [actual,expected]=await locator.evaluate(paletteColor,token);
+    assert.equal(actual,expected);
+  };
+  await assertBackground(fileButton,'--fill-soft');
+  await assertBackground(target,'--fill-soft');
+  await assertBackground(target.locator('.target-puck'),'--pri');
+  await assertBackground(page.locator('#editorArea'),'--sheet');
+  await sceneToggle.click();
+  assert.equal(await page.locator('#scenePane').isHidden(),true);
+  await page.mouse.move(0,0);
+  await assertBackground(sceneToggle,'--fill-soft');
+  await sceneToggle.click();
+  await page.locator('#scenePane').getByRole('button',{name:/接口/}).click();
+  assert.equal(await page.locator('#scenePane [aria-current=location]').getAttribute('title'),'接口');
+  assert.equal(await page.locator('#positionText').textContent(),'行 4，列 1');
+
+  // Replace only the system picker in this test. The app opens, saves and closes
+  // real temporary files through its normal IPC and file store.
+  await desktop.evaluate(({dialog},file)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
+  },second);
+  await fileButton.click();
+  await docs.waitFor();
+  assert.equal(await docSearch.evaluate(el=>el===document.activeElement),true);
+  assert.match(await docs.locator('.doc-row-meta').textContent(),/2 条命令 · UTF-8 · CRLF/);
+  await docs.getByRole('button',{name:'打开 TXT 文件…'}).click();
+  await page.waitForFunction(()=>document.querySelector('#fileName').textContent==='校验清单.txt');
+  assert.equal(await page.locator('#openFileCount').textContent(),'2');
+  await fileButton.click();
+  await docSearch.fill('专项夹具');
+  assert.equal(await docs.locator('.doc-row').count(),1);
+  assert.match(await docs.locator('.doc-row-dir').getAttribute('title'),/专项夹具$/);
+  assert.match(await docs.locator('.doc-row-meta').textContent(),/1 条命令 · UTF-8 · LF/);
+  await docSearch.fill('无此文件');
+  assert.equal(await docs.getByText('没有匹配的文件').isVisible(),true);
+  await docSearch.press('Escape');
+  assert.equal(await docs.isHidden(),true);
+  assert.equal(await fileButton.getAttribute('aria-expanded'),'false');
+
+  await page.keyboard.press('Control+F');
+  const longFindInput=findBar.getByRole('textbox',{name:'查找文本'});
+  await longFindInput.fill('末尾词');
+  const longMatch=await page.locator('.find-current').boundingBox();
+  const longScroller=await page.locator('#editorScroller').boundingBox();
+  assert.ok(longMatch.x+longMatch.width<=longScroller.x+longScroller.width);
+  assert.ok(await page.locator('#editorScroller').evaluate(el=>el.scrollLeft>0));
+  await longFindInput.press('Escape');
+  await editor.evaluate(el=>el.setSelectionRange(0,0));
+
+  await editor.focus();
+  await page.keyboard.insertText('echo added\n');
+  assert.equal(await page.locator('#dirtyDot').isVisible(),true);
+  assert.equal(await header.getByRole('button',{name:'保存',exact:true}).evaluate(el=>el.classList.contains('is-dirty')),true);
+  await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');
+  assert.equal(await page.locator('#dirtyDot').isHidden(),true);
+  await page.keyboard.insertText('echo added\n');
+  await fileButton.click();
+  const secondRow=docs.locator('.doc-row').filter({hasText:'校验清单.txt'});
+  assert.equal(await secondRow.getByText('未保存',{exact:true}).isVisible(),true);
+  assert.match(await secondRow.locator('.doc-row-meta').textContent(),/2 条命令/);
+  await secondRow.hover();
+  await secondRow.getByRole('button',{name:'关闭 校验清单.txt'}).click();
+  const closeFile=page.getByRole('dialog',{name:'保存文件修改？'});
+  await closeFile.waitFor();
+  await closeFile.getByRole('button',{name:'取消'}).click();
+  assert.equal(await page.locator('#dirtyDot').isVisible(),true);
+  await header.getByRole('button',{name:'保存',exact:true}).click();
+  await page.locator('#dirtyDot').waitFor({state:'hidden'});
+  assert.match(await readFile(second,'utf8'),/^echo added\n/);
+  await fileButton.click();
+  await docSearch.fill('巡检');
+  await docSearch.press('Enter');
+  assert.equal(await page.locator('#fileName').textContent(),'台架巡检.txt');
+  await fileButton.click();
+  await secondRow.hover();
+  await secondRow.getByRole('button',{name:'关闭 校验清单.txt'}).click();
+  await secondRow.waitFor({state:'detached'});
+  assert.equal(await page.locator('#openFileCount').isHidden(),true);
+  await docSearch.press('Escape');
+
+  const scroller=page.locator('#editorScroller');
+  const editHeight=(await scroller.boundingBox()).height;
+  const findToggle=header.getByRole('button',{name:'查找文本'});
+  const findInput=findBar.getByRole('textbox',{name:'查找文本'});
+  await findToggle.click();
+  assert.equal(await findBar.evaluate(el=>getComputedStyle(el).position),'absolute');
+  assert.equal((await scroller.boundingBox()).height,editHeight);
+  await findInput.fill('echo');
+  assert.equal(await page.locator('.find-match').count(),2);
+  const currentMatch=page.locator('.find-current');
+  const currentIndex=()=>currentMatch.getAttribute('data-find-index');
+  const first=await currentIndex();
+  await findInput.press('Enter');
+  assert.notEqual(await currentIndex(),first);
+  await findInput.press('Shift+Enter');
+  assert.equal(await currentIndex(),first);
+  await findBar.getByRole('button',{name:'下一处匹配'}).click();
+  assert.notEqual(await currentIndex(),first);
+  await findBar.getByRole('button',{name:'上一处匹配'}).click();
+  assert.equal(await currentIndex(),first);
+  await findInput.press('Escape');
+  assert.equal(await findBar.isHidden(),true);
+  assert.equal((await scroller.boundingBox()).height,editHeight);
+  await page.keyboard.press('Control+F');
+  await findInput.waitFor();
+  await findToggle.click();
+  assert.equal(await findBar.isHidden(),true);
+
+  assert.equal(await target.locator('#targetLabel').textContent(),'拖到目标窗口');
+  await target.getByRole('button',{name:'编辑目标备注或查看帮助'}).click();
+  await page.locator('#targetDialog').waitFor();
+  await page.keyboard.press('Escape');
+  const sendSettings=footer.getByRole('button',{name:'发送设置',exact:true});
+  await sendSettings.click();
+  await settingsDialog.waitFor();
+  await page.locator('#repeatSelect').selectOption('count');
+  await settingsDialog.getByRole('button',{name:'完成'}).click();
+  assert.equal(await page.locator('#repeatLabel').textContent(),'重复');
+  await sendSettings.click();
+  await page.locator('#repeatSelect').selectOption('loop');
+  await settingsDialog.getByRole('button',{name:'完成'}).click();
+  assert.equal(await page.locator('#repeatLabel').textContent(),'循环');
+  await header.getByRole('button',{name:'定时发送',exact:true}).click();
+  await page.locator('#schedulesDialog').waitFor();
+  await page.keyboard.press('Escape');
+
+  // The suite exercises pointer and preload IPC wiring without changing system
+  // accessibility permissions or typing into an external application.
+  await desktop.evaluate(({BrowserWindow,ipcMain})=>{
+    const window=BrowserWindow.getAllWindows()[0];
+    let firstPick, pickCount=0, queued;
+    function handle(channel,fn){
+      const key='desktop:'+channel;
+      ipcMain.removeHandler(key);
+      ipcMain.handle(key,async(event,...args)=>({ok:true,value:await fn(...args)}));
+    }
+    function send(type,paused=false){
+      window.webContents.send('desktop:queue',{
+        type,paused,id:'suite-run',total:0,index:0,round:1,
+        commandCount:queued.commands.length,rounds:queued.rounds==='loop'?null:queued.rounds,
+      });
+    }
+    handle('pick',()=>{
+      if(++pickCount===1)return new Promise(resolve=>{firstPick=resolve;});
+      return {id:'suite-target',name:'测试终端',sessionName:'用于验证长窗口名称截断的测试会话'};
+    });
+    handle('cancel-pick',()=>firstPick({cancelled:true}));
+    handle('start',options=>{
+      queued=options;
+      window.suiteQueued=options;
+      send('started');
+      return {id:'suite-run'};
+    });
+    handle('pause',()=>send('paused',true));
+    handle('resume',()=>send('resumed'));
+    handle('stop',()=>send('stopped'));
+  });
+  async function dragTarget(){
+    const {x,y,width,height}=await target.locator('#targetButton').boundingBox();
+    await page.mouse.move(x+width/2,y+height/2);
+    await page.mouse.down();
+    await page.mouse.move(x+width/2+10,y+height/2-12,{steps:3});
+  }
+  await dragTarget();
+  await footer.locator('.target-anchor.picking').waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await footer.locator('.target-anchor.picking').waitFor({state:'detached'});
+  assert.equal(await target.locator('#targetLabel').textContent(),'拖到目标窗口');
+  await dragTarget();
+  await page.mouse.up();
+  await target.getByText('测试终端 · 用于验证长窗口名称截断的测试会话').waitFor();
+  await editor.evaluate(el=>el.setSelectionRange(0,el.value.length));
+  const send=header.getByRole('button',{name:'发送',exact:true});
+  await send.click();
+  const progress=header.locator('#sendProgress');
+  await progress.waitFor();
+  assert.equal((await progress.boundingBox()).height,1.5);
+  assert.equal(await send.isHidden(),true);
+  const delivery=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteQueued);
+  assert.deepEqual(delivery.commands,['echo "设备状态"','echo "检查"']);
+  assert.equal(delivery.targetId,'suite-target');
+  assert.equal(delivery.rounds,1);
+  await header.getByRole('button',{name:'暂停',exact:true}).click();
+  const resume=header.getByRole('button',{name:'继续',exact:true});
+  await resume.waitFor();
+  assert.equal(await progress.evaluate(el=>getComputedStyle(el,'::before').animationPlayState),'paused');
+  await resume.click();
+  await header.getByRole('button',{name:'暂停',exact:true}).waitFor();
+  await header.getByRole('button',{name:'停止',exact:true}).click();
+  await send.waitFor();
+  assert.equal(await progress.isHidden(),true);
+  assert.match(await footer.locator('#statusText').textContent(),/已停止/);
+  await page.locator('#toast').waitFor({state:'hidden'});
+
+  for(const width of [560,600,640,740,1080]){
+    await desktop.evaluate(({BrowserWindow},width)=>{
+      BrowserWindow.getAllWindows()[0].setContentSize(width,640);
+    },width);
+    await page.waitForFunction(width=>innerWidth===width,width);
+    if(width===560){
+      assert.equal(await page.locator('#scenePane').isHidden(),true);
+      await sceneToggle.click();
+      await page.locator('#scenePane').getByRole('button',{name:/接口/}).click();
+      assert.equal(await page.locator('#scenePane [aria-current=location]').getAttribute('title'),'接口');
+      assert.ok((await page.locator('#editorArea').boundingBox()).width>=300);
+      await sceneToggle.click();
+    }
+    for(const theme of ['light','dark']){
+      if(await page.locator('html').getAttribute('data-theme')!==theme)await page.locator('#themeButton').click();
+      await page.mouse.move(0,0);
+      assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
+      assert.equal(await page.locator('.encoding-meta').isVisible(),width>660);
+      await assertBackground(fileButton,'--fill-soft');
+      await assertBackground(target,'--fill-soft');
+      await assertBackground(footer,'--sheet');
+      for(const openFind of [false,true]){
+        if(openFind)await findToggle.click();
+        const layout=await view.evaluate(panel=>{
+          const outside=[];
+          for(const region of panel.querySelectorAll('.sheet-header,.sheet-footer,.find-pill')){
+            if(region.hidden)continue;
+            const frame=region.getBoundingClientRect();
+            if(region.scrollWidth>region.clientWidth)outside.push(region.className);
+            for(const el of region.querySelectorAll('button,.doc-trigger,[data-icon],.editor-metadata,.encoding-meta')){
+              if(el.closest('[hidden]')||!el.getClientRects().length)continue;
+              const rect=el.getBoundingClientRect();
+              if(rect.left<frame.left||rect.right>frame.right||rect.top<frame.top||rect.bottom>frame.bottom||el.scrollWidth>el.clientWidth){
+                outside.push(el.id||el.className||el.dataset.icon);
+              }
+            }
+          }
+          return {outside,documentOverflow:document.documentElement.scrollWidth>innerWidth};
+        });
+        assert.deepEqual(layout,{outside:[],documentOverflow:false},`${width}px ${theme}, find=${openFind}`);
+      }
+      if([600,740,1080].includes(width))await page.screenshot({path:path.join(evidence,`command-${width}-${theme}.png`)});
+      await findToggle.click();
+    }
+  }
+  await page.locator('#themeButton').click();
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(820,680));
+  await page.waitForFunction(()=>innerWidth===820);
+
+  await fileButton.click();
+  const sourceRow=docs.locator('.doc-row').filter({hasText:'台架巡检.txt'});
+  await sourceRow.hover();
+  await sourceRow.getByRole('button',{name:'关闭 台架巡检.txt'}).click();
+  const empty=page.locator('#emptyState');
+  await empty.waitFor();
+  await docSearch.press('Escape');
+  await desktop.evaluate(({dialog},file)=>{
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]});
+  },source);
+  await empty.getByRole('button',{name:'打开 TXT 文件…'}).click();
+  await empty.waitFor({state:'hidden'});
+
   const selected=await editor.evaluate(el=>{
     const start=el.value.indexOf('设备状态');
     el.setSelectionRange(start,start+4);
@@ -127,6 +417,7 @@ try{
     child.once('exit',()=>{clearTimeout(timer);resolve();});
   });
   assert.equal(child.exitCode,0);
+  console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }finally{
   if(child&&child.exitCode===null)await desktop.close().catch(()=>child.kill());
