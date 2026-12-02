@@ -111,13 +111,14 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     }
     backgroundTool=tools.find(tool=>tool!==active&&running[tool.id]);
     $('bgChip').hidden=!backgroundTool;
-    $('bgChipText').textContent=backgroundTool?`后台 · ${backgroundTool.name}运行中`:'';
+    $('bgChipText').textContent=backgroundTool?.id==='collector'?'后台 · 日志采集中':
+      backgroundTool?`后台 · ${backgroundTool.name}运行中`:'';
   }
 
   function activate(tool){
     if(active!==tool){
       if(active.id==='command')hideCommand();
-      else if(active.id==='collector')collector.cancelPick();
+      else if(active.id==='collector')collector.leave();
     }
     active=tool;
     document.body.dataset.tool=tool.id;
@@ -394,23 +395,28 @@ const stages={
 
 function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
   let state={stage:desktop.logState?'connecting':'unsupported'};
+  let activity='';
   let picking=false;
   let busy=false;
+  let fileMenu;
   const copyMenu=$('logCopyMenu');
+  const recent=new Map();
+  const saveTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hourCycle:'h23'});
 
   function render(){
-    const stage=stages[state.stage]||stages.unbound;
+    const running=state.active===true;
+    const stage=running?stages.running:stages[state.stage]||stages.unbound;
     const offline=['connecting','unavailable','unsupported'].includes(state.stage);
-    const locked=offline||busy||picking||state.busy||state.active;
-    const output=state.output||'—';
-    const saved=state.lastFile||'';
-    const running=Boolean(state.active);
+    const locked=offline||busy||picking||state.busy||running;
+    const saved=running?'':state.lastFile||'';
     $('logTarget').disabled=!!locked&&!picking;
-    $('logTargetTitle').textContent=state.session||'拖选会话';
+    $('logTargetAnchor').classList.toggle('locked',!!locked&&!picking);
+    $('logTargetAnchor').classList.toggle('unbound',!state.session);
+    $('logTargetAnchor').classList.toggle('picking',picking);
+    $('logTargetTitle').textContent=picking?'松开绑定 · Esc 取消':state.session||'未绑定会话';
     $('logTargetTitle').title=state.session||'';
-    $('logTargetHint').textContent=picking?'松开绑定 · Esc 取消':'目标会话';
-    $('logOutputPath').textContent=output;
-    $('logOutputPath').title=state.output?'复制保存目录 · '+output:'';
+    $('logOutputText').textContent=state.output||'—';
+    $('logOutputPath').title=state.output?'复制保存目录 · '+state.output:'保存目录';
     $('logOutputPath').disabled=!state.output;
     $('logOutputChange').disabled=!!locked;
     $('logAction').disabled=!!(offline||busy||picking||state.busy||(!state.canStart&&!running));
@@ -418,11 +424,17 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
     $('logActionIcon').innerHTML=icon(running?'stop':'play');
     $('logStage').textContent=stage;
     $('logIndicator').dataset.active=String(running);
-    const message=state.detail|| (state.stage==='unbound'?'将目标拖到已开启日志的 MobaXterm 会话。':'');
-    $('logActivity').textContent=running?message:'';
-    const bodyMessage=running?'':message;
-    if($('logMessage').textContent!==bodyMessage)$('logMessage').textContent=bodyMessage;
-    $('logMessage').hidden=!bodyMessage;
+    $('logIndicator').dataset.ready=String(state.stage==='ready');
+    const message=state.detail||{
+      unbound:'按住左下准星拖到已开启日志的 MobaXterm 会话。',
+      ready:'已关联日志文件，点击右上角开始采集。',
+      saved:'已锁定起止边界并保存。',
+    }[state.stage]||'';
+    const detail=message===activity?'':message;
+    if($('logMessage').textContent!==detail)$('logMessage').textContent=detail;
+    $('logMessage').hidden=!detail;
+    $('logActivity').textContent=running?activity:activity.split(' · ',1)[0];
+    $('logActivity').hidden=!activity;
     $('logRetry').hidden=!state.retryable;
     $('logRetry').disabled=!!locked;
     $('logConnect').hidden=state.stage!=='unavailable';
@@ -434,14 +446,62 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
     $('logElapsed').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
     $('logSaved').hidden=!saved;
     $('logSavedName').textContent=saved.split(/[\\/]/).at(-1);
-    const footer=picking?'正在拖选会话':stage;
-    if($('logFooterStatus').textContent!==footer)$('logFooterStatus').textContent=footer;
-    $('logFooterSession').textContent=state.session?'MobaXterm · '+state.session:'';
+    $('logSavedName').title=saved?'单击复制文件名，右键更多 · '+saved:'';
     setRunning(running);
+  }
+
+  function renderRecent(){
+    $('logRecentList').replaceChildren(...[...recent.values()].reverse().map(({path,name,bytes,time})=>{
+      const row=document.createElement('li');
+      const filename=document.createElement('button');
+      filename.type='button';
+      filename.className='collector-filename';
+      filename.textContent=name;
+      filename.title='单击复制文件名，右键更多 · '+path;
+      const meta=document.createElement('time');
+      meta.dateTime=time.toISOString();
+      meta.textContent=formatBytes(bytes)+' · '+saveTime.format(time);
+      const copyPath=document.createElement('button');
+      copyPath.type='button';
+      copyPath.className='command-button collector-file-action';
+      copyPath.textContent='复制路径';
+      const open=document.createElement('button');
+      open.type='button';
+      open.className=copyPath.className;
+      open.textContent='打开日志';
+      const actions={
+        name:()=>copyText(name,'已复制文件名'),
+        path:()=>copyText(path,'已复制绝对路径'),
+        open:()=>openLog(path),
+      };
+      bindFileMenu(filename,actions);
+      copyPath.addEventListener('click',actions.path);
+      open.addEventListener('click',actions.open);
+      row.append(filename,meta,copyPath,open);
+      return row;
+    }));
+    $('logRecent').hidden=recent.size===0;
+  }
+
+  function closeFileMenu(restoreFocus=false){
+    if(copyMenu.matches(':popover-open'))copyMenu.hidePopover();
+    if(restoreFocus)fileMenu?.button.focus({preventScroll:true});
+    fileMenu=undefined;
   }
 
   function apply(value){
     if(!value||value.cancelled)return;
+    if(value.lastFile!==state.lastFile||value.active!==state.active)closeFileMenu();
+    if(value.active){
+      if(!state.active)activity='';
+      if(value.detail?.startsWith('最近写入 '))activity=value.detail;
+    }
+    if(!value.active&&value.lastFile&&['saved','stopped'].includes(value.stage)&&value.lastFile!==state.lastFile){
+      const path=value.lastFile;
+      recent.delete(path);
+      recent.set(path,{path,name:path.split(/[\\/]/).at(-1),bytes:value.byteCount||0,time:new Date()});
+      renderRecent();
+    }
     state=value;
     render();
   }
@@ -457,6 +517,30 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
   async function copy(kind,message){
     try{if(await desktop.copyLog(kind))toast(message);}
     catch(error){toast(error.message);}
+  }
+
+  async function copyText(text,message){
+    try{await desktop.copyText(text);toast(message);}
+    catch(error){toast(error.message);}
+  }
+
+  async function openLog(...args){
+    try{await desktop.openLog(...args);}
+    catch(error){toast(error.message);}
+  }
+
+  function bindFileMenu(button,actions){
+    button.addEventListener('click',actions.name);
+    button.addEventListener('contextmenu',event=>{
+      event.preventDefault();
+      fileMenu={button,actions};
+      const anchor=button.getBoundingClientRect();
+      const point=event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:{x:anchor.left,y:anchor.bottom};
+      copyMenu.showPopover();
+      copyMenu.style.left=Math.max(4,Math.min(point.x,innerWidth-copyMenu.offsetWidth-4))+'px';
+      copyMenu.style.top=Math.max(4,Math.min(point.y,innerHeight-copyMenu.offsetHeight-4))+'px';
+      $('logCopyFilename').focus();
+    });
   }
 
   async function cancelPick(){
@@ -479,27 +563,35 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
     },
     onCancel:()=>void cancelPick(),
   });
-  $('logAction').onclick=()=>void act(desktop.toggleLog);
-  $('logRetry').onclick=()=>void act(desktop.retryLog);
-  $('logConnect').onclick=()=>void act(desktop.connectLog);
-  $('logOutputChange').onclick=()=>void act(desktop.chooseLogOutput);
-  $('logOutputPath').onclick=()=>void copy('output','已复制保存目录');
-  $('logSavedName').onclick=()=>void copy('filename','已复制文件名');
-  $('logOpen').onclick=()=>desktop.openLog().catch(error=>toast(error.message));
-  $('logSavedName').oncontextmenu=event=>{
-    event.preventDefault();
-    if(copyMenu.matches(':popover-open'))copyMenu.hidePopover();
-    copyMenu.showPopover();
-    const anchor=event.currentTarget.getBoundingClientRect();
-    const point=event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:{x:anchor.left,y:anchor.bottom};
-    copyMenu.style.left=Math.max(4,Math.min(point.x,innerWidth-copyMenu.offsetWidth-4))+'px';
-    copyMenu.style.top=Math.max(4,Math.min(point.y,innerHeight-copyMenu.offsetHeight-4))+'px';
-    $('logCopyAbsolute').focus();
+  $('logAction').addEventListener('click',()=>void act(desktop.toggleLog));
+  $('logRetry').addEventListener('click',()=>void act(desktop.retryLog));
+  $('logConnect').addEventListener('click',()=>void act(desktop.connectLog));
+  $('logOutputChange').addEventListener('click',()=>void act(desktop.chooseLogOutput));
+  $('logOutputPath').addEventListener('click',()=>void copyText(state.output,'已复制保存目录'));
+  const latestActions={
+    name:()=>copy('name','已复制文件名'),
+    path:()=>copy('path','已复制绝对路径'),
+    open:()=>openLog(),
   };
-  $('logCopyAbsolute').onclick=()=>{copyMenu.hidePopover();void copy('path','已复制绝对路径');};
-  $('logCopyFilename').onclick=()=>{copyMenu.hidePopover();void copy('filename','已复制文件名');};
+  bindFileMenu($('logSavedName'),latestActions);
+  $('logCopyPath').addEventListener('click',latestActions.path);
+  $('logOpen').addEventListener('click',latestActions.open);
+  for(const [id,action] of [['logCopyFilename','name'],['logCopyAbsolute','path'],['logOpenFromMenu','open']]){
+    $(id).addEventListener('click',()=>{
+      const work=fileMenu?.actions[action];
+      closeFileMenu(true);
+      work?.();
+    });
+  }
+  document.addEventListener('pointerdown',event=>{
+    if(fileMenu&&!copyMenu.contains(event.target))closeFileMenu();
+  });
   document.addEventListener('keydown',event=>{
-    if(event.key==='Escape'&&picking&&document.body.dataset.tool==='collector'){
+    if(event.key!=='Escape'||document.body.dataset.tool!=='collector')return;
+    if(fileMenu){
+      event.preventDefault();
+      closeFileMenu(true);
+    }else if(picking){
       event.preventDefault();
       void cancelPick();
     }
@@ -507,5 +599,5 @@ function initCollector({desktop,icon,toast,showLogHelp,setRunning}){
   desktop.onLogState?.(apply);
   desktop.logState?.().then(apply).catch(error=>toast(error.message));
   render();
-  return {cancelPick};
+  return {leave(){closeFileMenu();void cancelPick();}};
 }

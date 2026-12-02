@@ -113,40 +113,44 @@
         </div>
       </footer>
     </section>
-<section class="app-window suite-tool-panel collector-view" id="collectorView" role="tabpanel" aria-labelledby="collectorTab" hidden>
-  <header class="toolbar collector-toolbar">
-    <button type="button" id="logTarget" class="target-button collector-target" title="按住并拖到 MobaXterm 会话，松开绑定" aria-label="拖选目标会话">
-      <span data-icon="crosshair"></span>
-      <span class="target-text"><span id="logTargetTitle">拖选会话</span><span class="target-session" id="logTargetHint">目标会话</span></span>
-    </button>
-    <span class="toolbar-divider" aria-hidden="true"></span>
-    <div class="collector-destination">
-      <span data-icon="folder"></span>
-      <div class="collector-destination-text"><span class="collector-caption">保存到</span><button type="button" id="logOutputPath" title="复制保存目录" disabled>—</button></div>
-      <button type="button" id="logOutputChange" class="secondary-button" disabled>更改</button>
-    </div>
-    <button type="button" id="logAction" class="primary-button collector-action" disabled><span data-icon="play" id="logActionIcon"></span><span id="logActionText">开始采集</span></button>
-  </header>
-  <dl class="collector-stats" aria-label="采集统计">
-    <div><dt>日志行数</dt><dd id="logLineCount">0</dd></div>
-    <div><dt>日志大小</dt><dd id="logByteCount">0 B</dd></div>
-    <div><dt>采集时长</dt><dd id="logElapsed">00:00</dd></div>
-  </dl>
-  <section class="collector-workspace" aria-labelledby="logWorkspaceTitle">
-    <header class="collector-workspace-heading"><h2 id="logWorkspaceTitle">本次采集</h2><span id="logActivity" class="collector-caption"></span></header>
-    <div class="collector-state"><span class="suite-dot" id="logIndicator"></span><h3 id="logStage">正在连接</h3></div>
-    <p id="logMessage" class="collector-message" role="status"></p>
-    <button class="secondary-button collector-retry" id="logRetry" type="button" hidden>重新识别日志</button>
-    <button class="secondary-button collector-retry" id="logConnect" type="button" hidden>重新连接采集引擎</button>
-  </section>
-  <div class="collector-saved" id="logSaved" hidden>
-    <span data-icon="file"></span><button type="button" id="logSavedName" title="单击复制文件名，右键查看复制选项"></button>
-    <button class="secondary-button" id="logOpen" type="button">打开日志</button>
-  </div>
-  <footer class="statusbar collector-statusbar">
-    <div class="status-group"><div class="status-message"><span class="status-indicator" id="logFooterIndicator"></span><span id="logFooterStatus" role="status"></span></div><span id="logFooterSession"></span></div>
-  </footer>
-</section>
+    <section class="app-window suite-tool-panel collector-view" id="collectorView" role="tabpanel" aria-labelledby="collectorTab" hidden>
+      <header class="sheet-header">
+        <h1 class="collector-title"><span class="suite-dot" id="logIndicator" aria-hidden="true"></span><span id="logStage">正在连接</span></h1>
+        <button type="button" id="logAction" class="command-button command-primary" disabled><span data-icon="play" id="logActionIcon"></span><span id="logActionText">开始采集</span></button>
+      </header>
+      <div class="collector-workspace">
+        <dl class="collector-stats" aria-label="采集统计">
+          <div><dt>日志行数</dt><dd id="logLineCount">0</dd></div>
+          <div><dt>日志大小</dt><dd id="logByteCount">0 B</dd></div>
+          <div><dt>采集时长</dt><dd id="logElapsed">00:00</dd></div>
+        </dl>
+        <div class="collector-detail">
+          <p id="logMessage" role="status" hidden></p>
+          <p id="logActivity" hidden></p>
+          <button class="command-button collector-secondary" id="logRetry" type="button" hidden>重新识别日志</button>
+          <button class="command-button collector-secondary" id="logConnect" type="button" hidden>重新连接采集引擎</button>
+        </div>
+        <div class="collector-saved" id="logSaved" hidden>
+          <span data-icon="file" aria-hidden="true"></span>
+          <button type="button" class="collector-filename" id="logSavedName" aria-controls="logCopyMenu"></button>
+          <button class="command-button collector-file-action" id="logCopyPath" type="button">复制路径</button>
+          <button class="command-button collector-file-action collector-secondary" id="logOpen" type="button">打开日志</button>
+        </div>
+        <section class="collector-recent" id="logRecent" aria-labelledby="logRecentTitle" hidden>
+          <h2 id="logRecentTitle">本次已保存</h2>
+          <ul id="logRecentList"></ul>
+        </section>
+      </div>
+      <footer class="sheet-footer">
+        <div class="target-anchor unbound" id="logTargetAnchor">
+          <button type="button" id="logTarget" class="target-drag-zone" title="按住准星拖到 MobaXterm 会话，松开绑定" aria-label="拖选目标会话"><span class="target-puck" data-icon="crosshair"></span><span class="target-tag">目标</span><span class="target-name" id="logTargetTitle">未绑定会话</span></button>
+        </div>
+        <div class="foot-right collector-destination">
+          <button type="button" class="foot-link" id="logOutputPath" disabled><span data-icon="folder" aria-hidden="true"></span><span id="logOutputText">—</span></button>
+          <button type="button" class="foot-link" id="logOutputChange" disabled>更改</button>
+        </div>
+      </footer>
+    </section>
     </div>
   </main>
 </div>
@@ -158,14 +162,16 @@
   <footer class="catalog-footer"><span id="toolCatalogStats"></span><span>图钉固定到左侧栏</span></footer>
   <span id="toolCatalogSelection" class="visually-hidden" role="status"></span>
 </dialog>
-<div class="suite-copy-menu" id="logCopyMenu" popover aria-label="复制日志信息">
-  <button type="button" id="logCopyAbsolute">复制绝对路径</button><button type="button" id="logCopyFilename">复制文件名</button>
+<div class="suite-copy-menu" id="logCopyMenu" popover="manual" role="group" aria-label="日志文件操作">
+  <button type="button" id="logCopyFilename">复制文件名</button>
+  <button type="button" id="logCopyAbsolute">复制绝对路径</button>
+  <button type="button" id="logOpenFromMenu">打开日志</button>
 </div>
 <dialog id="logHelpDialog" class="dialog help-dialog" aria-labelledby="logHelpTitle">
   <div class="dialog-heading"><h2 id="logHelpTitle">采集指定会话的日志</h2><button class="icon-button" data-close="logHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
   <div class="help-content">
     <p><strong>开启会话日志</strong>。在 MobaXterm 的 Settings → Configuration → Terminal 中启用 “Log terminal output to the following directory”，然后重新连接会话。</p>
-    <p><strong>拖选目标会话</strong>。按住「拖选会话」，拖到目标的显示区、输入区或同一会话页面后松开。分屏时选择目标所在的那一格。按 Esc 取消。</p>
+    <p><strong>拖选目标会话</strong>。按住左下角「目标」准星，拖到目标的显示区、输入区或同一会话页面后松开。分屏时选择目标所在的那一格。按 Esc 取消。</p>
     <p><strong>保存与复制</strong>。点击「停止并保存」生成独立日志。单击日志名称复制文件名，右键可复制绝对路径。单击保存目录可复制路径。</p>
   </div>
   <div class="dialog-footer"><button class="primary-button" data-close="logHelpDialog">知道了</button></div>

@@ -269,75 +269,102 @@
   color: var(--ink-3);
 }
 .suite-catalog-empty { margin: 0; padding: 20px; text-align: center; color: var(--ink-3); font-size: 12.5px; }
-.suite-copy-menu { inset: auto; max-width: calc(100vw - 8px); padding: 4px; }
-.suite-copy-menu button { display: flex; width: 100%; min-height: 34px; justify-content: start; padding: 4px 9px; }
-
-.collector-toolbar { gap: 10px; padding-inline: 15px; }
-.collector-target { min-width: min(180px,25%); text-align: left; }
-.collector-target > .target-text { max-width: 290px; }
-.collector-target [data-icon=crosshair] { color: var(--ink-2); }
-.collector-destination { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.collector-destination-text { display: grid; min-width: 0; }
-.collector-caption { color: var(--ink-2); font-size: 13px; }
-#logOutputPath, #logSavedName {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 0 2px;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.suite-copy-menu {
+  inset: auto;
+  width: 158px;
+  max-width: calc(100vw - 8px);
+  padding: 4px;
+  border-radius: 7px;
 }
-#logOutputChange { min-height: 31px; padding: 3px 8px; font-size: 13px; }
-.collector-action { margin-left: auto; flex: none; min-width: 115px; height: 38px; }
-.collector-action:disabled { background: var(--fill-soft); color: var(--ink-2); opacity: 1; }
-.collector-stats {
+.suite-copy-menu button {
   display: flex;
-  align-items: center;
+  width: 100%;
+  height: 30px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  border-radius: 5px;
+  font-size: 12.5px;
+}
+.suite-copy-menu button:focus-visible { outline-offset: -2px; }
+
+.collector-view { container-type: inline-size; }
+.collector-title { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 15px; font-weight: 500; }
+#logIndicator { background: var(--ink-3); }
+#logIndicator[data-ready=true] { background: var(--ink); }
+#logIndicator[data-active=true] { background: var(--led); }
+#logAction { flex: none; }
+#logAction svg { width: 13px; height: 13px; }
+.collector-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 20px;
+  padding: 26px 28px 20px;
+  overflow: auto;
+  background: var(--sheet);
+}
+.collector-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: none;
   margin: 0;
-  padding: 7px 15px;
-  min-height: 57px;
-  border-bottom: 1px solid var(--stroke);
+  padding: 22px 0;
+  border-block: 1px solid var(--stroke);
 }
-.collector-stats > div { display: flex; align-items: baseline; min-width: 128px; gap: 10px; padding: 2px 14px; }
+.collector-stats > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 0 22px; }
 .collector-stats > div:first-child { padding-left: 0; }
 .collector-stats > div + div { border-left: 1px solid var(--stroke); }
-.collector-stats dt { color: var(--ink-2); font-size: 13px; white-space: nowrap; }
-.collector-stats dd { margin: 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.collector-workspace { min-height: 0; flex: 1; overflow: auto; }
-.collector-workspace-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 34px;
-  padding: 5px 15px;
-  border-bottom: 1px solid var(--stroke);
-  background: var(--sheet-sub);
+.collector-stats dt { margin-top: 6px; color: var(--ink-2); font-size: 12.5px; }
+.collector-stats dd {
+  margin: 0;
+  font-size: 27px;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: -.015em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.collector-workspace-heading h2 { margin: 0; font-size: 13px; font-weight: 600; }
-.collector-state { display: flex; align-items: center; gap: 9px; margin: 16px 15px 4px; }
-.collector-state h3 { margin: 0; font-size: 17px; font-weight: 600; }
-#logIndicator { background: var(--ink-2); }
-#logIndicator[data-active=true] { background: var(--led); }
-.collector-message { color: var(--ink-2); margin: 0 15px 0 31px; overflow-wrap: anywhere; }
-.collector-retry { margin: 12px 15px 8px 31px; }
+.collector-detail { color: var(--ink-2); overflow-wrap: anywhere; }
+.collector-detail p { margin: 0; }
+#logActivity { font-variant-numeric: tabular-nums; }
+.collector-detail .command-button { margin-top: 8px; }
+.collector-secondary { background: var(--fill-soft); }
+.collector-secondary:hover:not(:disabled) { background: var(--fill-soft-hover); }
 .collector-saved {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 15px;
-  min-height: 43px;
-  border-top: 1px solid var(--stroke);
-  background: var(--sheet);
+  padding: 9px 12px;
+  border-radius: 7px;
+  background: var(--fill-soft);
 }
-.collector-saved button:last-child { margin-left: auto; flex-shrink: 0; }
-.collector-statusbar #logFooterSession { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.collector-statusbar .status-message { min-width: 0; }
+.collector-saved > [data-icon], #logOutputPath > [data-icon] { display: flex; flex: none; color: var(--ink-2); }
+.collector-saved .collector-secondary { background: var(--fill-selected); }
+.collector-saved .collector-secondary:hover { background: var(--fill-press); }
+.collector-filename, #logOutputText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.collector-filename {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  text-align: left;
+  font-size: 13px;
+}
+.collector-file-action { flex: none; height: 26px; padding: 0 10px; font-size: 12px; }
+.collector-recent { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--stroke-soft); }
+.collector-recent h2 { margin: 0 0 5px; color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.collector-recent ul { margin: 0; padding: 0; list-style: none; }
+.collector-recent li { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.collector-recent .collector-filename { color: var(--ink-2); font: 12.5px var(--mono); }
+.collector-recent time { flex: none; color: var(--ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 
-@media(max-width: 760px) {
-  .collector-toolbar { gap: 6px; padding-inline: 9px; }
-  .collector-target > .target-text { max-width: 155px; }
-  .collector-destination > [data-icon] { display: none; }
+.collector-destination { flex: 0 1 auto; min-width: 0; max-width: 46%; }
+#logOutputPath { min-width: 0; flex: 0 1 auto; justify-content: flex-start; }
+#logOutputPath:disabled { opacity: 1; }
+
+@container (max-width: 600px) {
+  .collector-workspace { padding-inline: 18px; }
+  .collector-stats > div { padding-inline: 14px; }
+  .collector-stats dd { font-size: 24px; }
 }

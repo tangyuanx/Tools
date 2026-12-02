@@ -19,6 +19,7 @@ let pickEpoch=0;
 let savingSchedule=false;
 let win,backend,queue,broker,schedules,picker,manualTarget=null,draftTarget=null,updates,sessionFile,restored,log,closing=false,approvedClose=false,closeReason=null,finalizingClose=false;
 const files=new FileStore();
+const savedLogs=new Set();
 const page=pathToFileURL(path.join(__dirname,'../src/index.html')).href;
 function cancelPick(){pickEpoch++;if(!picker)return;clearInterval(picker.timer);picker.resolve({cancelled:true});picker=null;}
 function releaseDraft(){if(draftTarget){backend.release(draftTarget.id);draftTarget=null;}}
@@ -108,7 +109,10 @@ app.whenReady().then(async()=>{
   schedules.on('state',state=>{emit('desktop:schedules',state);emitToolActivity();});
   schedules.on('groups',groups=>emit('desktop:schedule-groups',groups));
   log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json')});
-  log.on('state',state=>emit('desktop:log-state',state));
+  log.on('state',state=>{
+    if(!state.active&&['saved','stopped'].includes(state.stage)&&state.lastFile)savedLogs.add(state.lastFile);
+    emit('desktop:log-state',state);
+  });
   const saved=preferences.bounds??preferences;
   const width=Number.isInteger(saved.width)?Math.max(560,saved.width):820;
   const height=Number.isInteger(saved.height)?Math.max(440,saved.height):680;
@@ -230,14 +234,16 @@ app.whenReady().then(async()=>{
   });
   handle('desktop:log-copy',mode=>{
     const {output,lastFile}=log.state;
-    const copies={output,filename:lastFile?path.basename(lastFile):null,path:lastFile};
+    const name=lastFile?path.basename(lastFile):null;
+    const copies={output,name,filename:name,path:lastFile};
     if(!Object.hasOwn(copies,mode)||!copies[mode])return false;
     clipboard.writeText(copies[mode]);
     return true;
   });
-  handle('desktop:log-open',async()=>{
-    if(!log.state.lastFile)return;
-    const error=await shell.openPath(log.state.lastFile);
+  handle('desktop:log-open',async(file=log.state.lastFile)=>{
+    if(!file)return;
+    if(!savedLogs.has(file))throw new Error('找不到本次会话中保存的日志');
+    const error=await shell.openPath(file);
     if(error)throw new Error(error);
   });
   handle('desktop:schedule-draft-release',releaseDraft);

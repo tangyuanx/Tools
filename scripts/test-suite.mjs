@@ -403,8 +403,8 @@ try{
     handle('resume',()=>send('resumed'));
     handle('stop',()=>send('stopped'));
   });
-  async function dragTarget(){
-    const {x,y,width,height}=await target.locator('#targetButton').boundingBox();
+  async function dragTarget(button=target.locator('#targetButton')){
+    const {x,y,width,height}=await button.boundingBox();
     await page.mouse.move(x+width/2,y+height/2);
     await page.mouse.down();
     await page.mouse.move(x+width/2+10,y+height/2-12,{steps:3});
@@ -545,6 +545,240 @@ try{
     assert.match(await page.locator('#logOutputPath').textContent(),/LogCollector$/);
   }
   await page.screenshot({path:path.join(evidence,'collector.png')});
+  assert.equal(await page.locator('#logSaved').isHidden(),true);
+  assert.equal(await page.locator('#logRecent').isHidden(),true);
+  const logView=page.locator('#collectorView');
+  const logHeader=logView.locator('.sheet-header');
+  const logFooter=logView.locator('.sheet-footer');
+  const logTarget=page.locator('#logTarget');
+  const logAction=page.locator('#logAction');
+  const logIndicator=page.locator('#logIndicator');
+  const logRailDot=collector.locator('.rail-dot');
+  const savedName=page.locator('#logSavedName');
+  const logMenu=page.locator('#logCopyMenu');
+  const recentRows=page.locator('#logRecentList li');
+  const logFolder=path.join(temp,'测试日志'.repeat(12),'仅用于验证长路径截断'.repeat(8));
+  const firstLog=path.join(logFolder,'基准文件名'.repeat(16)+'.log');
+  const secondLog=path.join(logFolder,'第二份日志.log');
+  const sessionName='MobaXterm · '+'用于验证长会话名称截断的测试会话'.repeat(8);
+  await mkdir(logFolder,{recursive:true});
+  await writeFile(firstLog,'x'.repeat(190874));
+  await writeFile(secondLog,'x'.repeat(190874));
+
+  // Feed worker snapshots through the real bridge on every platform. The only
+  // system actions substituted here are native hit-testing, the picker, clipboard and open.
+  await desktop.evaluate(({app,BrowserWindow,clipboard,dialog,ipcMain,shell},{firstLog,secondLog,logFolder,sessionName})=>{
+    const window=BrowserWindow.getAllWindows()[0];
+    const appRequire=process.getBuiltinModule('module').createRequire(app.getAppPath()+'/electron/main.cjs');
+    const {LogWorker}=appRequire('./log-worker.cjs');
+    let worker,pick,saveIndex=0;
+    const base={active:false,busy:false,canStart:false,detail:'',retryable:false,output:process.getBuiltinModule('path').dirname(logFolder)};
+    const files=[firstLog,secondLog,firstLog];
+    const transitions={
+      retry:()=>({stage:'ready',canStart:true,retryable:false,detail:''}),
+      output:output=>({output}),
+      start:()=>({stage:'running',active:true,lastFile:null,lineCount:1284,byteCount:190874,elapsedSeconds:258,detail:'最近写入 20:48:12 · 末行写入中'}),
+      stop:()=>({stage:'saved',active:false,lastFile:files[saveIndex++],detail:''}),
+    };
+    LogWorker.prototype.connect=function(){
+      if(!worker){
+        worker=this;
+        this.child??={stdin:{end(){}}};
+        this.request=async(operation,value)=>{
+          this.update({...this.state,...transitions[operation](value)});
+          return this.state;
+        };
+        this.update({...base,stage:'unavailable',detail:'采集引擎无法启动，请检查安装或重试。'});
+      }else{
+        this.update({...base,stage:'unbound'});
+      }
+    };
+    for(const [channel,action] of [
+      ['desktop:log-pick',()=>new Promise(resolve=>{pick=resolve;})],
+      ['desktop:log-cancel-pick',()=>{pick({cancelled:true});pick=null;}],
+    ]){
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel,async()=>({ok:true,value:await action()}));
+    }
+    window.suiteBindLog=()=>{
+      worker.update({...base,stage:'waiting',session:sessionName,retryable:true,detail:'等待会话日志'});
+      pick(worker.state);
+      pick=null;
+    };
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[logFolder]});
+    window.suiteClipboardWrites=[];
+    clipboard.writeText=value=>window.suiteClipboardWrites.push(value);
+    window.suiteOpenedLogs=[];
+    shell.openPath=async file=>{window.suiteOpenedLogs.push(file);return '';};
+  },{firstLog,secondLog,logFolder,sessionName});
+  await page.evaluate(()=>window.desktop.connectLog());
+  await page.locator('#logConnect').click();
+  await logTarget.waitFor();
+  assert.equal(await logAction.isDisabled(),true);
+  await assertBackground(logIndicator,'--ink-3');
+  await dragTarget(logTarget);
+  await logFooter.locator('.picking').waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await logFooter.locator('.picking').waitFor({state:'detached'});
+  await logTarget.getByText('未绑定会话').waitFor();
+  await dragTarget(logTarget);
+  await logFooter.locator('.picking').waitFor();
+  await page.mouse.up();
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteBindLog());
+  await page.locator('#logRetry').click();
+  await logHeader.getByText('准备就绪').waitFor();
+  await assertBackground(logIndicator,'--ink');
+  await page.locator('#logOutputChange').click();
+  await page.waitForFunction(dir=>document.querySelector('#logOutputText').textContent===dir,logFolder);
+
+  async function checkLogCopy(button,value){
+    const writeCount=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteClipboardWrites.length);
+    await button.click();
+    const copied=await desktop.evaluate(async({BrowserWindow},index)=>{
+      const writes=BrowserWindow.getAllWindows()[0].suiteClipboardWrites;
+      for(let i=0;i<100&&writes.length===index;i++)await new Promise(resolve=>setTimeout(resolve,20));
+      return writes[index];
+    },writeCount);
+    assert.equal(copied,value);
+  }
+  await checkLogCopy(page.locator('#logOutputPath'),logFolder);
+  await page.getByText('已复制保存目录',{exact:true}).waitFor();
+  await logAction.click();
+  await logHeader.getByText('采集中',{exact:true}).waitFor();
+  await page.locator('#logActivity').getByText('最近写入 20:48:12 · 末行写入中').waitFor();
+  assert.equal(await page.locator('#logSaved').isHidden(),true);
+  assert.equal(await page.locator('#logRecent').isHidden(),true);
+  assert.equal(await page.locator('#logOutputChange').isDisabled(),true);
+  for(const dot of [logIndicator,logRailDot]){
+    assert.equal((await dot.boundingBox()).width,5.5);
+    await assertBackground(dot,'--led');
+  }
+  await command.click();
+  await page.locator('#bgChip').getByText('后台 · 日志采集中').waitFor();
+  await page.locator('#bgChip').click();
+  await logView.waitFor();
+  assert.equal(await page.locator('#bgChip').isHidden(),true);
+  await logAction.click();
+  await savedName.waitFor();
+  assert.equal(await logRailDot.isHidden(),true);
+  assert.equal(await page.locator('#logActivity').textContent(),'最近写入 20:48:12');
+  assert.equal(await savedName.textContent(),path.basename(firstLog));
+  assert.equal(await recentRows.count(),1);
+
+  await logAction.click();
+  await logHeader.getByText('采集中',{exact:true}).waitFor();
+  await command.click();
+  await page.locator('#bgChip').waitFor();
+  await page.evaluate(()=>window.desktop.toggleLog());
+  await page.locator('#bgChip').waitFor({state:'hidden'});
+  assert.equal(await logRailDot.isHidden(),true);
+  await collector.click();
+  assert.deepEqual(await recentRows.locator('.collector-filename').allTextContents(),[secondLog,firstLog].map(file=>path.basename(file)));
+
+  await logAction.click();
+  await logHeader.getByText('采集中',{exact:true}).waitFor();
+  await logAction.click();
+  await savedName.waitFor();
+  assert.deepEqual(await recentRows.locator('.collector-filename').allTextContents(),[firstLog,secondLog].map(file=>path.basename(file)));
+  assert.match(await recentRows.first().locator('time').textContent(),/^186\.4 KB · \d{2}:\d{2}:\d{2}$/);
+  await checkLogCopy(savedName,path.basename(firstLog));
+  await checkLogCopy(page.locator('#logCopyPath'),firstLog);
+
+  const menuLabels=['复制文件名','复制绝对路径','打开日志'];
+  const menuAt={x:12,y:12};
+  async function openLogMenu(){
+    await savedName.click({button:'right',position:menuAt});
+    await logMenu.waitFor({timeout:3000}).catch(error=>{
+      assert.deepEqual(errors,[]);
+      throw error;
+    });
+    assert.deepEqual(await logMenu.getByRole('button').allTextContents(),menuLabels);
+    const [menuBox,nameBox]=await Promise.all([logMenu.boundingBox(),savedName.boundingBox()]);
+    assert.ok(Math.abs(menuBox.x-nameBox.x-menuAt.x)<=1);
+    assert.ok(Math.abs(menuBox.y-nameBox.y-menuAt.y)<=1);
+  }
+  await openLogMenu();
+  await checkLogCopy(logMenu.getByRole('button',{name:menuLabels[0]}),path.basename(firstLog));
+  await openLogMenu();
+  await checkLogCopy(logMenu.getByRole('button',{name:menuLabels[1]}),firstLog);
+  await openLogMenu();
+  await page.keyboard.press('Escape');
+  await logMenu.waitFor({state:'hidden'});
+  assert.equal(await savedName.evaluate(el=>el===document.activeElement),true);
+  await openLogMenu();
+  await page.locator('#logStage').click();
+  await logMenu.waitFor({state:'hidden'});
+  await checkLogCopy(recentRows.last().getByRole('button',{name:'复制路径'}),secondLog);
+  await page.locator('#logOpen').click();
+  await openLogMenu();
+  await logMenu.getByRole('button',{name:menuLabels[2]}).click();
+  await recentRows.last().getByRole('button',{name:'打开日志'}).click();
+  await assert.rejects(page.evaluate(file=>window.desktop.openLog(file),source),/找不到本次会话中保存的日志/);
+  assert.deepEqual(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteOpenedLogs),[firstLog,firstLog,secondLog]);
+  await page.locator('#toast').waitFor({state:'hidden'});
+
+  const rects=async(top,bottom)=>{
+    const [head,foot,puck]=await Promise.all([
+      top.boundingBox(),bottom.boundingBox(),bottom.locator('.target-puck').boundingBox(),
+    ]);
+    return {head,foot,puck};
+  };
+  for(const width of [560,740,1080]){
+    await desktop.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setContentSize(width,640),width);
+    await page.waitForFunction(width=>innerWidth===width,width);
+    for(const theme of ['light','dark']){
+      if(await page.locator('html').getAttribute('data-theme')!==theme)await page.locator('#themeButton').click();
+      await command.click();
+      const commandRects=await rects(header,footer);
+      const sendBox=await page.locator('#sendButton').boundingBox();
+      await collector.click();
+      await page.mouse.move(0,0);
+      const logRects=await rects(logHeader,logFooter);
+      assert.deepEqual(logRects,commandRects,`Log anchors at ${width}px ${theme}`);
+      assert.equal(logRects.head.height,48);
+      assert.equal(logRects.foot.height,44);
+      const actionBox=await logAction.boundingBox();
+      assert.equal(actionBox.x+actionBox.width,sendBox.x+sendBox.width);
+      await assertBackground(logFooter.locator('.target-anchor'),'--fill-soft');
+      await assertBackground(logFooter.locator('.target-puck'),'--pri');
+      await assertBackground(logAction,'--pri');
+      await assertBackground(logView.locator('.collector-workspace'),'--sheet');
+      await assertBackground(page.locator('#logSaved'),'--fill-soft');
+      const layout=await logView.evaluate(panel=>{
+        const get=selector=>panel.querySelector(selector);
+        const stats=get('.collector-stats'), style=getComputedStyle(stats);
+        const widths=[...stats.children].map(el=>el.getBoundingClientRect().width);
+        return {
+          metrics:[...stats.querySelectorAll('dt')].map(el=>el.textContent),
+          metricValues:[...stats.querySelectorAll('dd')].map(el=>el.textContent),
+          equalWidths:Math.max(...widths)-Math.min(...widths)<.1,
+          borders:[style.borderTopWidth,style.borderBottomWidth,...[...stats.children].slice(1).map(el=>getComputedStyle(el).borderLeftWidth)],
+          digits:[...stats.querySelectorAll('dd')].every(el=>getComputedStyle(el).fontVariantNumeric==='tabular-nums'),
+          overflow:[document.documentElement,panel,...panel.querySelectorAll('.sheet-header,.sheet-footer,.foot-right,.collector-workspace,.collector-stats,.collector-saved,.collector-recent li')].some(el=>el.scrollWidth>el.clientWidth),
+          truncated:['#logTargetTitle','#logOutputText','#logSavedName'].every(selector=>{
+            const el=get(selector);
+            return el.scrollWidth>el.clientWidth&&getComputedStyle(el).textOverflow==='ellipsis';
+          }),
+        };
+      });
+      assert.deepEqual(layout.metrics,['日志行数','日志大小','采集时长']);
+      assert.deepEqual(layout.metricValues,[(1284).toLocaleString(await page.evaluate(()=>navigator.language)),'186.4 KB','04:18']);
+      assert.deepEqual(layout.borders,['1px','1px','1px','1px']);
+      assert.ok(layout.equalWidths&&layout.digits&&layout.truncated&&!layout.overflow,`Log layout at ${width}px ${theme}: ${JSON.stringify(layout)}`);
+      await page.screenshot({path:path.join(evidence,`collector-${width}-${theme}.png`),animations:'disabled'});
+      await openLogMenu();
+      const menuBounds=await logMenu.boundingBox();
+      assert.ok(menuBounds.x>=0&&menuBounds.x+menuBounds.width<=width&&menuBounds.y+menuBounds.height<=640);
+      await assertBackground(logMenu,'--sheet');
+      await page.screenshot({path:path.join(evidence,`collector-menu-${width}-${theme}.png`),animations:'disabled'});
+      await page.keyboard.press('Escape');
+      await logMenu.waitFor({state:'hidden'});
+    }
+  }
+  await page.locator('#themeButton').click();
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(820,680));
+  await page.waitForFunction(()=>innerWidth===820);
   await page.locator('#helpButton').click();
   await page.getByRole('dialog',{name:'采集指定会话的日志'}).waitFor();
   await page.keyboard.press('Escape');
@@ -588,6 +822,7 @@ try{
   assert.equal(child.exitCode,0);
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
+  console.log('Log Collector anchors, metrics, background activity, saved files and context menu, and three viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }finally{
   if(child&&child.exitCode===null)await desktop.close().catch(()=>child.kill());
