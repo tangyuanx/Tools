@@ -632,18 +632,20 @@ function renderUpdate(){
   const busy=updateBusy();
   const checking=phase==='checking'||updateAction==='checking';
   const downloading=phase==='downloading'||updateAction==='downloading';
-  const installing=phase==='installing';
+  const installing=phase==='installing'||(phase==='downloaded'&&updateAction==='installing');
   const version=availableVersion?'v'+availableVersion:'';
-  const percent=phase==='downloading'&&Number.isFinite(progress)?Math.round(progress):0;
+  const hasTotal=Number.isFinite(total)&&total>0;
+  const hasProgress=hasTotal&&phase==='downloading';
+  const percent=hasProgress&&Number.isFinite(progress)?Math.round(progress):0;
   const messages={
     idle:'正在检查新版本…',
     current:'当前已是最新版本。',
     available:`发现新版本 ${version}`,
-    downloaded:updateAction==='installing'?'校验完成，正在重启…':`${version} 已下载并通过校验。`,
+    downloaded:`${version} 已下载并通过校验。`,
     error:(availableVersion?'升级失败：':'检查失败：')+(error||'请重试。'),
   };
   const status=updateError||(checking?'正在检查新版本…':downloading
-    ?`正在下载 ${version} · ${percent}%`
+    ?`正在下载 ${version}${hasProgress?` · ${percent}%`:''}`
     :installing?'校验完成，正在重启…':messages[phase]||messages.idle);
 
   const button=$('updateButton');
@@ -663,12 +665,12 @@ function renderUpdate(){
   const bar=$('updateProgress');
   bar.hidden=!downloading&&!installing;
   if(installing)bar.value=100;
-  else if(downloading&&(!Number.isFinite(total)||total<=0)&&!percent)bar.removeAttribute('value');
+  else if(downloading&&!hasProgress)bar.removeAttribute('value');
   else bar.value=percent;
-  const hasBytes=(phase==='downloading'||installing)&&Number.isFinite(transferred)&&(progress>0||transferred===0);
+  const hasBytes=(phase==='downloading'||installing)&&Number.isFinite(transferred)&&(progress>0||!hasTotal||transferred===0);
   const mb=bytes=>(bytes/1048576).toFixed(1);
   $('updateDetail').hidden=!hasBytes;
-  $('updateDetail').textContent=hasBytes?(total>0?`${mb(transferred)} / ${mb(total)} MB`:`已下载 ${mb(transferred)} MB`):'';
+  $('updateDetail').textContent=hasBytes?(hasTotal?`${mb(transferred)} / ${mb(total)} MB`:`已下载 ${mb(transferred)} MB`):'';
   renderReleaseNotes($('updateNotes'),availableVersion?releaseNotes:'');
 }
 

@@ -35,7 +35,7 @@
     <div class="suite-shortcuts" id="toolShortcuts" role="tablist" aria-label="快速切换工具" aria-orientation="vertical"></div>
     <hr class="suite-divider">
     <button type="button" class="suite-tool-button" id="toolCatalogButton" aria-haspopup="dialog" aria-controls="toolCatalog" aria-label="全部工具">
-      <span data-icon="grid"></span><span class="rail-label">全部工具</span><span class="rail-tip" aria-hidden="true">全部工具 · <span class="catalog-shortcut">Ctrl+K</span></span>
+      <span data-icon="grid"></span><span class="rail-label">全部工具</span><span id="catalogRailDot" class="suite-dot rail-dot" aria-hidden="true" hidden></span><span class="rail-tip" aria-hidden="true">全部工具 · <span class="catalog-shortcut">Ctrl+K</span></span>
     </button>
     <button type="button" class="suite-tool-button rail-preferences" id="railSettingsButton" aria-haspopup="dialog" aria-controls="settingsDialog" aria-label="偏好设置">
       <span data-icon="preferences"></span><span class="rail-label">偏好设置</span><span class="rail-tip" aria-hidden="true">偏好设置</span>
@@ -154,13 +154,13 @@
     <section class="app-window suite-tool-panel utility-view" id="timestampView" role="tabpanel" aria-labelledby="timestampTab" hidden>
       <header class="sheet-header">
         <h1 class="sheet-title">时间换算</h1>
-        <span class="spacer"></span>
         <div class="seg-pill" id="tsUnitSeg" role="group" aria-label="时间戳单位">
           <button type="button" data-u="s" aria-pressed="true">秒 (10位)</button>
           <button type="button" data-u="ms" aria-pressed="false">毫秒 (13位)</button>
         </div>
-        <button type="button" class="btn ghost" id="togglePauseClock">暂停走时</button>
-        <button type="button" class="btn primary" id="fillNowBtn">填入当前</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="copyNowBtn">复制当前</button>
+        <button type="button" class="btn primary" id="fillNowBtn">填入此刻</button>
       </header>
 
       <div class="util-body">
@@ -169,6 +169,7 @@
             <button type="button" class="now-ts" id="nowTsVal" title="复制当前时间戳" aria-label="复制当前时间戳"></button>
             <div class="now-human num" id="nowHumanVal"></div>
           </div>
+          <button type="button" class="btn ghost" id="togglePauseClock">暂停走时</button>
         </div>
 
         <div class="conv-grid">
@@ -410,8 +411,8 @@
     </form>
   </div>
 </dialog>
-<dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle">发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>用于右上角「重复」或「循环」按钮</p></div><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="primary-button" type="submit">完成</button></div></form></dialog>
-<dialog id="targetDialog" class="dialog target-dialog" aria-labelledby="targetTitle"><div class="dialog-heading"><div><h2 id="targetTitle">绑定其他应用的输入区</h2><p>按住左下角「目标」准星，直接拖到目标输入区后释放，无需长按等待。Windows MobaXterm 可拖到会话显示区。</p></div><button class="icon-button" data-close="targetDialog" aria-label="取消选择" data-icon="close"></button></div><div id="targetNoteRow" class="target-note-row" hidden><label for="targetAlias">目标备注</label><input id="targetAlias" maxlength="80" placeholder="例如：会话1 · UART"><p>仅修改显示名称，发送仍固定到原输入区。</p></div><div class="help-content"><p>选择实际的文本框或终端输入区。Windows MobaXterm 可拖到目标会话页面的显示区或输入区，分屏时拖到具体那一格会话内。绑定后点击命令，或选择多行，再按发送。MobaXterm 会显示绑定会话的连接 IP 和端口；无法确认地址时保留会话名称。MobaXterm / PuTTY 绑定到具体终端，会话切换后仍发送到原会话。支持系统页签识别的其他终端会先恢复绑定页签；无法区分会话时会提示。目标关闭、发送中会话或焦点改变、权限不足时，会停止剩余任务。</p><p>Mac 首次使用需在系统设置的「辅助功能」中添加并允许本应用，然后退出并重新打开应用。</p></div><div class="dialog-footer"><button id="accessibilityButton" class="secondary-button">打开辅助功能设置</button><button class="primary-button" data-close="targetDialog">知道了</button></div></dialog>
+<dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle">发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>用于右上角「重复」或「循环」按钮</p></div><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="secondary-button" type="button" data-close="settingsDialog">取消</button><button class="primary-button" type="submit">完成</button></div></form></dialog>
+<dialog id="targetDialog" class="dialog target-dialog" aria-labelledby="targetTitle"><div class="dialog-heading"><div><h2 id="targetTitle">绑定其他应用的输入区</h2><p>按住左下角「目标」准星，直接拖到目标输入区后释放，无需长按等待。Windows MobaXterm 可拖到会话显示区。</p></div><button class="icon-button" data-close="targetDialog" aria-label="取消选择" data-icon="close"></button></div><div class="help-content"><div id="targetNoteRow" class="target-note-row" hidden><label for="targetAlias">目标备注</label><input id="targetAlias" maxlength="80" placeholder="例如：会话1 · UART"><p>仅修改显示名称，发送仍固定到原输入区。</p></div><p>选择实际的文本框或终端输入区。Windows MobaXterm 可拖到目标会话页面的显示区或输入区，分屏时拖到具体那一格会话内。绑定后点击命令，或选择多行，再按发送。MobaXterm 会显示绑定会话的连接 IP 和端口；无法确认地址时保留会话名称。MobaXterm / PuTTY 绑定到具体终端，会话切换后仍发送到原会话。支持系统页签识别的其他终端会先恢复绑定页签；无法区分会话时会提示。目标关闭、发送中会话或焦点改变、权限不足时，会停止剩余任务。</p><p>Mac 首次使用需在系统设置的「辅助功能」中添加并允许本应用，然后退出并重新打开应用。</p></div><div class="dialog-footer"><button id="accessibilityButton" class="secondary-button">打开辅助功能设置</button><button class="primary-button" data-close="targetDialog">知道了</button></div></dialog>
 <dialog id="updateDialog" class="dialog update-dialog" aria-labelledby="updateTitle">
   <h2 id="updateTitle">版本与更新</h2>
   <div id="updateBody">
@@ -434,5 +435,3 @@
 <div id="toast" class="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
 </body></html>
-
-

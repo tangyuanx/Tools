@@ -46,6 +46,7 @@ function logIdle(){
 }
 async function requestClose(reason='quit'){
   if(closing)return false;
+  if(reason==='quit'&&['checking','downloading','installing'].includes(updates?.state.phase))return false;
   if(log.busy){
     await dialog.showMessageBox(win,{type:'info',message:'操作完成后可关闭'});
     return false;

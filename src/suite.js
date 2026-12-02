@@ -6,9 +6,9 @@ import {initChecksum} from './tools/checksum.js';
 const tools=[
   {id:'command',name:'命令定向',english:'Cmd Send',group:'设备调试',description:'向绑定终端单次、循环或定时发送命令',icon:'commandTool'},
   {id:'collector',name:'日志采集',english:'Log Collector',group:'日志处理',description:'按起止边界增量采集 MobaXterm 会话日志',icon:'logTool'},
-  {id:'timestamp',name:'时间换算',english:'Timestamp',group:'实用工具',description:'Unix 时间戳与本地 / UTC 日期双向换算',icon:'timestampTool'},
-  {id:'radix',name:'进制转换',english:'Radix & ASCII',group:'开发换算',description:'十进制 / 十六进制 / 二进制 / 八进制 / ASCII 互转与位翻转',icon:'radixTool'},
-  {id:'checksum',name:'校验与编码',english:'Checksum & Codec',group:'开发换算',description:'SHA-256 / SHA-1 / Base64 / Hex 实时计算',icon:'checksumTool'},
+  {id:'timestamp',name:'时间换算',english:'Timestamp',group:'常用效率',aliases:'实用工具',description:'Unix 时间戳与本地 / UTC 日期双向换算',icon:'timestampTool'},
+  {id:'radix',name:'进制转换',english:'Radix & ASCII',group:'常用效率',aliases:'开发换算',description:'十进制 / 十六进制 / 二进制 / 八进制 / ASCII 互转与位翻转',icon:'radixTool'},
+  {id:'checksum',name:'校验与编码',english:'Checksum & Codec',group:'常用效率',aliases:'开发换算',description:'SHA-256 / SHA-1 / Base64 / Hex 实时计算',icon:'checksumTool'},
 ];
 const MAX_PINNED=6;
 const PINNED_KEY='tools-suite-pinned';
@@ -107,13 +107,19 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
   const entries=new Map(tools.map(tool=>[tool.id,createEntry(tool)]));
 
   function renderRail(){
-    // Keep the selected tab reachable when its tool is no longer pinned.
-    const ids=pinnedIds.includes(active.id)?pinnedIds:[...pinnedIds,active.id];
-    shortcuts.replaceChildren(...ids.map(id=>entries.get(id).tab));
+    shortcuts.replaceChildren(...pinnedIds.map(id=>entries.get(id).tab));
+    const focusId=pinnedIds.includes(active.id)?active.id:pinnedIds[0];
     for(const {tool,tab} of entries.values()){
-      const selected=tool===active;
-      tab.tabIndex=selected?0:-1;
-      tab.setAttribute('aria-selected',String(selected));
+      tab.tabIndex=tool.id===focusId?0:-1;
+      tab.setAttribute('aria-selected',String(tool===active));
+      const panel=$(tool.id+'View');
+      if(pinnedIds.includes(tool.id)){
+        panel.setAttribute('aria-labelledby',tab.id);
+        panel.removeAttribute('aria-label');
+      }else{
+        panel.removeAttribute('aria-labelledby');
+        panel.setAttribute('aria-label',tool.name);
+      }
     }
   }
 
@@ -125,6 +131,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
       else tab.removeAttribute('aria-description');
       row.querySelector('.catalog-live').hidden=!running[tool.id];
     }
+    $('catalogRailDot').hidden=!tools.some(tool=>running[tool.id]&&!pinnedIds.includes(tool.id));
     backgroundTool=tools.find(tool=>tool!==active&&running[tool.id]);
     $('bgChip').hidden=!backgroundTool;
     $('bgChipText').textContent=backgroundTool?.id==='collector'?'后台 · 日志采集中':
@@ -163,6 +170,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     pinnedIds=pinned?pinnedIds.filter(id=>id!==tool.id):[...pinnedIds,tool.id];
     savePreference(PINNED_KEY,pinnedIds);
     renderRail();
+    renderActivity();
     renderCatalogPins();
   }
 
@@ -192,7 +200,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     const previous=reset?null:visiblePicks[catalogIndex];
     const words=search.value.trim().toLowerCase().split(/\s+/);
     const matches=tools.filter(tool=>words.every(word=>
-      [tool.name,tool.english,tool.group,tool.description].join(' ').toLowerCase().includes(word)));
+      [tool.name,tool.english,tool.group,tool.aliases,tool.description].join(' ').toLowerCase().includes(word)));
     const groups=new Map();
     if(matches.some(tool=>running[tool.id]))groups.set('正在运行',[]);
     for(const tool of matches){

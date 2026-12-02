@@ -110,7 +110,9 @@ export function initTimestamp(view, { copy, toast }) {
     pause.textContent = paused ? '恢复走时' : '暂停走时';
     syncTimer();
   });
-  clock.addEventListener('click', () => void copy(clock.textContent));
+  const copyClock = () => void copy(clock.textContent);
+  clock.addEventListener('click', copyClock);
+  get('copyNowBtn').addEventListener('click', copyClock);
   get('fillNowBtn').addEventListener('click', () => {
     const date = new Date();
     timestamp.value = unix(date, unit);
