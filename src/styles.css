@@ -680,6 +680,7 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   .schedule-sidebar { padding: 8px; }
   .schedule-editor,.schedule-footer { padding-inline: 12px; }
   .schedule-toolbar { margin-inline: 12px; }
+  .schedule-presets button { padding-inline: 4px; }
 }
 
 .update-dialog {

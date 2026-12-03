@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
 import {mkdtemp,writeFile,readFile,mkdir,rm} from 'node:fs/promises';
@@ -1355,11 +1356,19 @@ try{
   console.log('Log Collector anchors, metrics, background activity, saved files and context menu, and four viewport widths in both themes passed.');
   console.log('Timestamp, unified Radix & ASCII, and Checksum & Codec interactions, clipboard, and four viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
+}catch(error){
+  console.error(error);
+  process.exitCode=1;
 }finally{
   if(child&&child.exitCode===null&&child.signalCode===null){
     const exited=once(child,'exit');
-    child.kill('SIGKILL');
+    if(process.platform==='win32'){
+      // Playwright launches Electron through cmd.exe on Windows.
+      execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,timeout:10000});
+    }else{
+      child.kill('SIGKILL');
+    }
     await exited;
   }
-  await rm(temp,{recursive:true,force:true,maxRetries:4,retryDelay:200});
+  await rm(temp,{recursive:true,force:true,maxRetries:8,retryDelay:250});
 }
