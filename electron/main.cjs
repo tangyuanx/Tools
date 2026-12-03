@@ -120,7 +120,7 @@ app.whenReady().then(async()=>{
   const position={x:saved.x,y:saved.y};
   const visible=Number.isInteger(saved.x)&&Number.isInteger(saved.y)&&screen.getAllDisplays().some(({workArea:r})=>
     saved.x<=r.x+r.width-48&&saved.x+width>=r.x+48&&saved.y>=r.y&&saved.y<=r.y+r.height-40);
-  win=new BrowserWindow({width,height,...(visible?position:{}),minWidth:560,minHeight:440,title:'工具工作台',icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#f4f4f4',show:false,frame:false,
+  win=new BrowserWindow({width,height,...(visible?position:{}),minWidth:560,minHeight:440,title:'工具工作台',icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#f1f2f4',show:false,frame:false,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
   if((preferences.pinned??legacyWindow.always_on_top)===true)win.setAlwaysOnTop(true);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
