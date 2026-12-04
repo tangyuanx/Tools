@@ -32,7 +32,7 @@ async function launch(){
   child=desktop.process();
   const page=await desktop.firstWindow();
   assert.deepEqual(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
-    .map(window=>[window.isVisible(),window.isFocused()])),[[false,false]]);
+    .map(window=>[window.isVisible(),window.isFocused(),window.webContents.isOffscreen()])),[[false,false,true]]);
   page.setDefaultTimeout(15000);
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{
