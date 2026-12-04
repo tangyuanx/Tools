@@ -516,10 +516,11 @@ try{
   for(const width of [560,600,640,740,1080]){
     await resize(width,width===1080?720:width===740?660:640);
     if(width===560){
-      assert.equal(await page.locator('#scenePane').isHidden(),true);
+      const scenePane=page.locator('#scenePane');
+      await scenePane.waitFor({state:'hidden'});
       await sceneToggle.click();
-      await page.locator('#scenePane').getByRole('button',{name:/接口/}).click();
-      assert.equal(await page.locator('#scenePane [aria-current=location]').getAttribute('title'),'接口');
+      await scenePane.getByRole('button',{name:/接口/}).click();
+      assert.equal(await scenePane.locator('[aria-current=location]').getAttribute('title'),'接口');
       assert.ok((await page.locator('#editorArea').boundingBox()).width>=300);
       await sceneToggle.click();
     }
