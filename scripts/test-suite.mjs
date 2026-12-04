@@ -24,17 +24,25 @@ async function launch(){
   delete env.ELECTRON_RUN_AS_NODE;
   desktop=await electron.launch({
     ...(installed?{executablePath:installed}:{}),
-    args:[...(installed?[]:[root]),'--user-data-dir='+profile],
+    args:[...(installed?[]:[root]),'--user-data-dir='+profile,'--workbench-background-suite'],
     cwd:root,
     env,
     timeout:45000,
   });
   child=desktop.process();
   const page=await desktop.firstWindow();
+  assert.deepEqual(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
+    .map(window=>[window.isVisible(),window.isFocused()])),[[false,false]]);
   page.setDefaultTimeout(15000);
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{
     if(/Content Security Policy/i.test(message.text()))errors.push(message.text());
+  });
+  await page.exposeFunction('recordSuiteCspViolation',message=>errors.push(message));
+  await page.evaluate(()=>{
+    document.addEventListener('securitypolicyviolation',event=>{
+      void window.recordSuiteCspViolation(`${event.violatedDirective}: ${event.blockedURI}`);
+    });
   });
   return page;
 }
@@ -147,7 +155,7 @@ try{
   const paletteColor=async(el,token)=>{
     const probe=document.createElement('span');
     probe.style.color=`var(${token})`;
-    el.append(probe);
+    el.after(probe);
     const color=getComputedStyle(probe).color;
     probe.remove();
     getComputedStyle(el).backgroundColor;
@@ -843,6 +851,7 @@ try{
   assert.equal(await tsInput.inputValue(),'1700000000');
   await page.locator('#togglePauseClock').click();
 
+  await resize(560);
   await radix.click();
   const radixView=page.locator('#radixView');
   const wholeMode=radixView.getByRole('button',{name:'整值',exact:true});
@@ -852,23 +861,111 @@ try{
   const bin=radixView.locator('#rxBin');
   const oct=radixView.locator('#rxOct');
   const ascii=radixView.locator('#rxAscii');
-  assert.equal(await radixView.getByRole('textbox').count(),5);
+  const expr=radixView.locator('#calcExprInput');
+  const calcPanel=radixView.locator('#rxCalcSection');
+  const calcError=radixView.locator('#calcErr');
+  const calcGrid=radixView.locator('#calcGrid');
+  const key=text=>calcGrid.getByRole('button',{name:text,exact:true});
+  const shortcut=text=>radixView.locator('#calcMemBar').getByRole('button',{name:text,exact:true});
+  const bits=radixView.locator('#rxBitSection');
+  const subtabs=radixView.locator('#radixSubTabs');
+  const panelButton=name=>subtabs.getByRole('button',{name,exact:true});
+  const calcButton=panelButton('计算键盘');
+  const bitButton=panelButton('按位翻转');
+  const inlineBase=radixView.locator('#calcBaseSegInline');
+  const histToggle=radixView.locator('#calcHistBtnInline');
+  const historyPop=radixView.locator('#calcHistPop');
+  const historyEntries=historyPop.locator('.calc-hist-row');
+  const footMeta=radixView.locator('#radixFootMeta');
+  const clearRadix=radixView.getByRole('button',{name:'清零',exact:true});
+  const selectWidth=bits=>radixView.getByRole('button',{name:bits?`${bits}位`:'自动',exact:true});
+  const fieldsAbove=await hex.evaluate(input=>[...input.closest('.util-body').querySelectorAll('input')]
+    .filter(el=>el.compareDocumentPosition(input)&Node.DOCUMENT_POSITION_FOLLOWING).map(el=>el.id));
+  assert.deepEqual(fieldsAbove,[]);
+  assert.deepEqual(await radixView.locator('input').evaluateAll(inputs=>inputs.map(input=>input.id)),
+    ['rxHex','rxDec','rxBin','rxOct','rxAscii','calcExprInput']);
+  assert.equal(await radixView.getByRole('textbox').count(),6);
   assert.equal(await wholeMode.getAttribute('aria-pressed'),'true');
+  assert.equal(await expr.inputValue(),'0x4142');
+
+  async function assertCalcInput(wide){
+    assert.equal(await calcPanel.locator('input').count(),1);
+    assert.equal(await calcPanel.locator(':scope > input#calcExprInput + #calcErr').count(),1);
+    assert.equal(await calcPanel.locator('.calc-screen,.calc-screen-main').count(),0);
+    assert.equal(await expr.getAttribute('placeholder'),null);
+    assert.equal(await expr.getAttribute('aria-label'),'计算器表达式输入');
+    assert.deepEqual(await expr.evaluate(input=>{
+      const style=getComputedStyle(input);
+      return [style.height,style.fontSize,style.fontFamily===getComputedStyle(document.querySelector('#rxHex')).fontFamily];
+    }),wide?['42px','16px',true]:['36px','14px',true]);
+  }
+
+  for(const width of [560,740]){
+    await resize(width,width===560?640:660);
+    assert.equal(await subtabs.isVisible(),true);
+    assert.equal(await expr.isVisible(),true);
+    await assertCalcInput(false);
+    assert.equal(await bits.isHidden(),true);
+    await bitButton.click();
+    assert.equal(await bitButton.getAttribute('aria-pressed'),'true');
+    assert.equal(await bits.isVisible(),true);
+    for(const control of [calcPanel,inlineBase,histToggle])assert.equal(await control.isHidden(),true);
+    await calcButton.click();
+    assert.equal(await calcButton.getAttribute('aria-pressed'),'true');
+    assert.equal(await bits.isHidden(),true);
+
+    for(const [field,label,base] of [[dec,'DEC',10],[oct,'OCT',8],[bin,'BIN',2],[hex,'HEX',16]]){
+      await field.click();
+      assert.equal(await inlineBase.getByRole('button',{name:label,exact:true}).getAttribute('aria-pressed'),'true');
+      assert.equal(await field.evaluate(el=>el.closest('.radix-row').classList.contains('active-base')),true);
+      for(const digit of '0123456789ABCDEF')assert.equal(await key(digit).isDisabled(),parseInt(digit,16)>=base);
+    }
+    await inlineBase.getByRole('button',{name:'DEC',exact:true}).click();
+    assert.equal(await key('A').isDisabled(),true);
+    assert.equal(await expr.inputValue(),await dec.inputValue());
+    await key('AC').click();
+    await key('7').click();
+    await key('⌫').click();
+    assert.equal(await expr.inputValue(),'0');
+    await inlineBase.getByRole('button',{name:'HEX',exact:true}).click();
+    assert.equal(await expr.inputValue(),'0x0');
+    await key('AC').click();
+    await key('A').click();
+    await key('F').click();
+    assert.equal(await expr.inputValue(),'0xAF');
+    await key('⌫').click();
+    assert.equal(await expr.inputValue(),'0xA');
+    await expr.fill('1 ÷ 0');
+    assert.equal(await calcError.isVisible(),true);
+    await key('AC').click();
+    assert.equal(await expr.inputValue(),'0x0');
+    assert.equal(await expr.getAttribute('aria-invalid'),null);
+    assert.equal(await calcError.isHidden(),true);
+    assert.equal(await dec.inputValue(),'0');
+  }
+  await resize(560);
+  await bitButton.click();
   await hex.fill('0x0041');
   assert.deepEqual(await Promise.all([dec,bin,oct,ascii].map(field=>field.inputValue())),['65','0b0000 0000 0100 0001','0o101','A']);
+  assert.equal(await expr.inputValue(),'0x41');
   await dec.fill('66');
   assert.equal(await ascii.inputValue(),'B');
+  assert.equal(await expr.inputValue(),'66');
   await bin.fill('0100 0011');
   assert.equal(await ascii.inputValue(),'C');
+  assert.equal(await expr.inputValue(),'0b1000011');
   await oct.fill('104');
   assert.equal(await ascii.inputValue(),'D');
+  assert.equal(await expr.inputValue(),'0o104');
   await ascii.fill('AB');
   assert.equal(await hex.inputValue(),'0x4142');
+  assert.equal(await expr.inputValue(),'0o40502');
   await radixView.getByRole('button',{name:'Bit 0',exact:true}).click();
   assert.deepEqual(await Promise.all([hex,dec,bin,oct,ascii].map(field=>field.inputValue())),
     ['0x4143','16707','0b0100 0001 0100 0011','0o40503','AC']);
+  assert.equal(await expr.inputValue(),'0o40503');
   await radixView.getByRole('button',{name:'64位',exact:true}).click();
-  await radixView.getByRole('button',{name:'清零',exact:true}).click();
+  await clearRadix.click();
   await radixView.getByRole('button',{name:'Bit 63',exact:true}).press('Space');
   assert.equal(await hex.inputValue(),'0x8000000000000000');
   assert.equal(await dec.inputValue(),'9223372036854775808');
@@ -882,6 +979,8 @@ try{
   await ascii.fill('AB');
   await bytesMode.click();
   assert.equal(await radixView.locator('#rxBitSection').isHidden(),true);
+  assert.equal(await expr.isHidden(),true);
+  assert.equal(await radixView.getByRole('textbox').count(),5);
   assert.equal(await hex.inputValue(),'0x41 0x42');
   await hex.fill('41 42 100');
   assert.equal(await hex.inputValue(),'41 42 100');
@@ -907,7 +1006,7 @@ try{
   await checkCopy(radixView.locator('[data-copy-rx="ascii"]'),'A\\nB');
   await wholeMode.click();
   assert.equal(await ascii.inputValue(),'\\nB');
-  assert.equal(await radixView.locator('#radixFootMeta').textContent(),'2 字节');
+  assert.equal(await footMeta.textContent(),'2 字节 · 2.56 KB');
   await ascii.fill('😀😀');
   assert.equal(await wholeMode.getAttribute('aria-pressed'),'true');
   await ascii.fill('😀😀A');
@@ -919,7 +1018,206 @@ try{
   assert.equal(await hex.inputValue(),'0x41 0x42 0x0D 0x0A 0x09 0x00 0x1B');
   await checkCopy(radixView.locator('#radixCopyPrimaryBtn'),await hex.inputValue());
   await wholeMode.click();
-  await radixView.getByRole('button',{name:'64位',exact:true}).click();
+
+  await calcButton.click();
+  const expression='80000000 + 16MB';
+  await selectWidth(16).click();
+  await hex.click();
+  await hex.press('ControlOrMeta+a');
+  await page.keyboard.insertText('0x80000000');
+  await page.waitForFunction(()=>document.querySelector('#rxHex').value==='0x80000000');
+  assert.equal(await dec.inputValue(),'2147483648');
+  assert.equal(await expr.inputValue(),'0x80000000');
+  assert.equal(await selectWidth(32).getAttribute('aria-pressed'),'true');
+  await page.getByText('结果超出 16位，已自动切换为 32位',{exact:true}).waitFor();
+  await key('+').click();
+  assert.equal(await expr.inputValue(),'0x80000000 + ');
+  assert.equal(await calcError.isHidden(),true);
+  await key('=').click();
+  assert.match(await calcError.textContent(),/完整/);
+  assert.equal(await expr.getAttribute('aria-invalid'),'true');
+  await expr.evaluate(async el=>{
+    getComputedStyle(el).borderTopColor;
+    await Promise.allSettled(el.getAnimations().map(animation=>animation.finished));
+  });
+  assert.equal(await expr.evaluate(el=>getComputedStyle(el).borderTopColor),
+    await calcError.evaluate(el=>getComputedStyle(el).color));
+  await key('⌫').click();
+  assert.equal(await expr.inputValue(),'0x80000000');
+  assert.equal(await expr.getAttribute('aria-invalid'),null);
+  await key('+').click();
+  await key('1').click();
+  await key('0').click();
+  await shortcut('×MB').click();
+  assert.equal(await expr.inputValue(),'0x80000000 + 0x10MB');
+  assert.equal(await hex.inputValue(),'0x81000000');
+  await key('=').click();
+  assert.equal(await expr.inputValue(),'0x81000000');
+  assert.equal(await historyEntries.count(),1);
+  await expr.press('End');
+  await page.keyboard.insertText(' + 16MB');
+  assert.equal(await expr.inputValue(),'0x81000000 + 16MB');
+  assert.equal(await hex.inputValue(),'0x82000000');
+
+  await selectWidth(16).click();
+  await expr.click();
+  await expr.press('ControlOrMeta+a');
+  await expr.pressSequentially(expression);
+  const wholeFields=[hex,dec,bin,oct,ascii];
+  const converted=['0x81000000','2164260864','0b1000 0001 0000 0000 0000 0000 0000 0000','0o20100000000','\\x81\\0\\0\\0'];
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),converted);
+  assert.equal(await selectWidth(32).getAttribute('aria-pressed'),'true');
+  assert.equal(await footMeta.textContent(),'4 字节 · 2.02 GB · 4K对齐');
+  await checkCopy(footMeta,'4 字节 · 2.02 GB · 4K对齐');
+  await expr.press('Enter');
+  assert.equal(await expr.inputValue(),'0x81000000');
+  await expr.press('Enter');
+  assert.equal(await historyEntries.count(),2);
+  await expr.fill('1 ÷ 0');
+  assert.equal(await calcError.isVisible(),true);
+  await expr.press('Enter');
+  assert.equal(await expr.inputValue(),'1 ÷ 0');
+  assert.equal(await calcError.textContent(),'除数不能为 0');
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),converted);
+  assert.equal(await historyEntries.count(),2);
+  await expr.fill('1 + )');
+  assert.match(await calcError.textContent(),/无法识别/);
+  await expr.fill('ans + ');
+  assert.equal(await calcError.isHidden(),true);
+  await expr.press('ArrowUp');
+  assert.equal(await expr.inputValue(),expression);
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),converted);
+  await expr.press('ArrowUp');
+  assert.equal(await expr.inputValue(),'0x80000000 + 0x10MB');
+  await expr.press('ArrowDown');
+  await expr.press('ArrowDown');
+  assert.equal(await expr.inputValue(),'ans + ');
+  await expr.press('End');
+  await expr.press('1');
+  assert.equal(await hex.inputValue(),'0x81000001');
+  await expr.press('Enter');
+  assert.equal(await expr.inputValue(),'0x81000001');
+  assert.equal(await hex.inputValue(),'0x81000001');
+  await histToggle.click();
+  assert.equal(await histToggle.getAttribute('aria-expanded'),'true');
+  assert.equal(await historyPop.isVisible(),true);
+  assert.deepEqual(await historyEntries.allTextContents(),
+    ['ans + 10x81000001',`${expression}0x81000000`,'0x80000000 + 0x10MB0x81000000']);
+  await historyEntries.filter({hasText:'ans + 1'}).click();
+  assert.equal(await historyPop.isHidden(),true);
+  assert.equal(await expr.inputValue(),'ans + 1');
+  assert.equal(await hex.inputValue(),'0x81000001');
+  await expr.press('End');
+  await expr.press('Backspace');
+  await expr.press('2');
+  assert.equal(await hex.inputValue(),'0x81000002');
+
+  await selectWidth(16).click();
+  const selectBase=label=>inlineBase.getByRole('button',{name:label,exact:true}).click();
+  await expr.fill('10 + 10');
+  assert.equal(await dec.inputValue(),'32');
+  for(const [base,value] of [['DEC','20'],['BIN','4'],['OCT','16'],['HEX','32']]){
+    await selectBase(base);
+    assert.equal(await expr.inputValue(),'10 + 10');
+    assert.equal(await dec.inputValue(),value);
+  }
+  await expr.fill('1B');
+  await shortcut('×KB').click();
+  assert.equal(await expr.inputValue(),'0x1BKB');
+  assert.equal(await hex.inputValue(),'0x6C00');
+  const bareHex='ff + 1a';
+  const bareHexConverted=['0x0119','281','0b0000 0001 0001 1001','0o431','\\x01\\x19'];
+  await expr.fill(bareHex);
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),bareHexConverted);
+  await selectBase('DEC');
+  assert.equal(await expr.inputValue(),bareHex);
+  assert.match(await calcError.textContent(),/无效的 10 进制数值/);
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),bareHexConverted);
+  await selectBase('HEX');
+  assert.equal(await calcError.isHidden(),true);
+  await expr.press('Enter');
+  await selectBase('DEC');
+  assert.equal(await expr.inputValue(),'281');
+  await expr.press('ArrowUp');
+  assert.equal(await expr.inputValue(),bareHex);
+  assert.equal(await inlineBase.getByRole('button',{name:'HEX',exact:true}).getAttribute('aria-pressed'),'true');
+  await expr.press('ArrowDown');
+  assert.equal(await expr.inputValue(),'281');
+  assert.equal(await inlineBase.getByRole('button',{name:'DEC',exact:true}).getAttribute('aria-pressed'),'true');
+  await histToggle.click();
+  await historyEntries.filter({hasText:bareHex}).click();
+  assert.equal(await expr.inputValue(),bareHex);
+  assert.equal(await inlineBase.getByRole('button',{name:'HEX',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),bareHexConverted);
+
+  await resize(740,660);
+  await expr.click();
+  await expr.press('ControlOrMeta+a');
+  await page.keyboard.insertText('(0x100234 + 0xFFF) & ~0xFFF');
+  await page.waitForFunction(()=>document.querySelector('#rxHex').value==='0x00101000');
+  await expr.press('Enter');
+  await expr.fill('0xFFFF_8000_1000_1234');
+  assert.equal(await selectWidth(64).getAttribute('aria-pressed'),'true');
+  await shortcut('4K↑').click();
+  assert.equal(await expr.inputValue(),'0xFFFF800010002000');
+  assert.equal(await hex.inputValue(),'0xFFFF800010002000');
+  await expr.fill('0xFFFF800010001234');
+  await shortcut('4K↓').click();
+  assert.equal(await expr.inputValue(),'0xFFFF800010001000');
+  assert.equal(await hex.inputValue(),'0xFFFF800010001000');
+  await histToggle.click();
+  assert.equal(await historyEntries.first().getAttribute('title'),'align_down(0xFFFF800010001234, 4K) = 0xFFFF800010001000');
+  await page.keyboard.press('Escape');
+  assert.equal(await historyPop.isHidden(),true);
+
+  await expr.fill('1 << 0x40');
+  assert.equal(await selectWidth(0).getAttribute('aria-pressed'),'true');
+  assert.equal(await hex.inputValue(),'0x10000000000000000');
+  await selectWidth(8).click();
+  await expr.fill('0x80');
+  await key('<<').click();
+  assert.equal(await expr.inputValue(),'0x80 << ');
+  await key('⌫').click();
+  assert.equal(await expr.inputValue(),'0x80');
+  await key('<<').click();
+  await key('1').click();
+  await key('=').click();
+  assert.equal(await selectWidth(16).getAttribute('aria-pressed'),'true');
+  assert.equal(await hex.inputValue(),'0x0100');
+  await key('~').click();
+  assert.equal(await expr.inputValue(),'0xFEFF');
+  assert.equal(await hex.inputValue(),'0xFEFF');
+  await shortcut('+4K').click();
+  assert.equal(await selectWidth(32).getAttribute('aria-pressed'),'true');
+  assert.equal(await hex.inputValue(),'0x00010EFF');
+  await shortcut('-4K').click();
+  assert.equal(await hex.inputValue(),'0x0000FEFF');
+
+  await resize(900,720);
+  assert.ok(await radixView.evaluate(view=>view.clientWidth<860));
+  assert.equal(await subtabs.isVisible(),true);
+  await resize(1080,720);
+  const left=await radixView.locator('.radix-left').boundingBox();
+  const right=await radixView.locator('.radix-right').boundingBox();
+  assert.ok(left.x+left.width<right.x&&left.y===right.y);
+  assert.equal(await radixView.locator('.radix-right').evaluate(el=>getComputedStyle(el).borderLeftWidth),'1px');
+  assert.equal(await subtabs.isHidden(),true);
+  for(const control of [bits,expr,calcGrid]){
+    assert.equal(await control.isVisible(),true);
+  }
+  await assertCalcInput(true);
+  assert.equal(await expr.inputValue(),'0xFEFF');
+  await radixView.locator('#calcHistBtn').click();
+  await historyEntries.filter({hasText:expression}).click();
+  assert.equal(await expr.inputValue(),expression);
+  assert.deepEqual(await Promise.all(wholeFields.map(field=>field.inputValue())),converted);
+  await expr.press('Enter');
+  assert.equal(await expr.inputValue(),'0x81000000');
+  await bytesMode.click();
+  for(const control of [subtabs,bits,calcPanel])assert.equal(await control.isHidden(),true);
+  assert.equal(await radixView.locator('#rxAsciiQuickSection').isVisible(),true);
+  assert.equal(await footMeta.isDisabled(),true);
+  await wholeMode.click();
 
   await checksum.click();
   const checksumView=page.locator('#checksumView');
@@ -982,7 +1280,7 @@ try{
     await assertBackground(body,'--sheet');
     const layout=await panel.evaluate(view=>{
       const nodes=[document.documentElement,view,...view.querySelectorAll(
-        '.sheet-header,.sheet-footer,.util-body,.conv-grid,.conv-row,.conv-out,.conv-kv,.radix-opts,.radix-row,.bit-nibbles,.ascii-chips',
+        '.sheet-header,.sheet-footer,.util-body,.conv-grid,.conv-row,.conv-out,.conv-kv,.radix-opts,.radix-stage,.radix-row,.radix-subtabs,.bit-nibbles,.ascii-chips,.calc-head,.calc-mem-bar,.calc-grid,.calc-hist-pop',
       )];
       const overflow=nodes.filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth).map(el=>el.id||el.className);
       const controls=[...view.querySelectorAll('button,input,textarea')].filter(el=>el.getClientRects().length);
@@ -991,15 +1289,33 @@ try{
         const rect=el.getBoundingClientRect();
         return rect.left<bounds.left||rect.right>bounds.right;
       }).map(el=>el.id||el.textContent);
+      const wrapping=controls.filter(el=>el.matches('.calc-key,.calc-chip,.calc-hist-btn,.seg-pill button')
+        && (getComputedStyle(el).whiteSpace!=='nowrap'||el.scrollWidth>el.clientWidth)).map(el=>el.textContent);
+      const rows=selector=>Object.values(Object.groupBy(controls.filter(el=>el.matches(selector)),
+        el=>el.getBoundingClientRect().top)).map(row=>row.length);
+      const chipRows=rows('.calc-chip');
+      const keyRows=rows('.calc-key');
       return {
-        overflow,outside,
+        overflow,outside,wrapping,chipRows,keyRows,
         header:view.querySelector('.sheet-header').offsetHeight,
         footer:view.querySelector('.sheet-footer').offsetHeight,
       };
     });
-    assert.deepEqual(layout,{overflow:[],outside:[],header:48,footer:44},`${id}${suffix} at ${width}px ${theme}`);
+    const calculator=id==='radix'&&!suffix;
+    assert.deepEqual(layout,{
+      overflow:[],outside:[],wrapping:[],chipRows:calculator?[10]:[],keyRows:calculator?[6,6,6,6,6]:[],header:48,footer:44,
+    },`${id}${suffix} at ${width}px ${theme}`);
+    const tallerCapture=calculator&&width<860;
+    const height=await page.evaluate(()=>innerHeight);
+    if(tallerCapture)await resize(width,760);
+    if(calculator){
+      await body.evaluate(el=>{el.scrollTop=0;});
+      const [keys,viewport]=await Promise.all([calcGrid.boundingBox(),body.boundingBox()]);
+      assert.ok(keys.y+keys.height<=viewport.y+viewport.height,`Whole keypad visible at ${width}px ${theme}`);
+    }
     await page.mouse.move(0,0);
     await page.screenshot({path:path.join(evidence,`${id}${suffix}-${width}-${theme}.png`),animations:'disabled'});
+    if(tallerCapture)await resize(width,height);
   }
 
   const rects=async(top,bottom)=>{
@@ -1062,7 +1378,19 @@ try{
       await captureUtility(checksum,'checksum',width,theme);
       await radix.click();
       await wholeMode.click();
+      if(width<860)await calcButton.click();
+      await assertCalcInput(width>=860);
+      await expr.fill(expression);
+      await assertBackground(expr,'--sheet');
+      await expr.press('Enter');
+      assert.equal(await expr.inputValue(),'0x81000000');
+      await expr.blur();
+      await assertBackground(expr,'--sheet-sub');
       await captureUtility(radix,'radix',width,theme);
+      if(width<860){
+        await bitButton.click();
+        await captureUtility(radix,'radix',width,theme,'-bits');
+      }
       await bytesMode.click();
       await captureUtility(radix,'radix',width,theme,'-bytes');
       await collector.click();
@@ -1341,12 +1669,58 @@ try{
   await dragTab(checksum,command);
   const savedOrder=await order();
   assert.equal(savedOrder[0],'checksumTab');
+  await page.evaluate(()=>{
+    const key='tools-workbench.radix.expression-history';
+    const entries=JSON.parse(localStorage.getItem(key));
+    entries.push({expression:'10 + 10',hex:'0x14',ans:'0'});
+    localStorage.setItem(key,JSON.stringify(entries));
+  });
   await closeApp(page);
   const reopened=await launch();
   await reopened.locator('#commandTab').waitFor();
   assert.deepEqual(await reopened.locator('.suite-rail [role=tab]').evaluateAll(tabs=>tabs.map(tab=>tab.id)),savedOrder);
   assert.equal(await reopened.locator('html').getAttribute('data-theme'),'dark');
   await reopened.waitForFunction(text=>document.querySelector('#editor').value===text,edited);
+  await reopened.locator('#radixTab').click();
+  const reopenedExpr=reopened.locator('#calcExprInput');
+  const reopenedToggle=reopened.locator('#calcHistBtn:visible, #calcHistBtnInline:visible');
+  await reopenedToggle.click();
+  const reopenedHistory=reopened.locator('#calcHistList button');
+  assert.equal(await reopenedHistory.count(),12);
+  await reopenedHistory.filter({hasText:'10 + 10'}).click();
+  assert.equal(await reopenedExpr.inputValue(),'10 + 10');
+  assert.equal(await reopened.locator('#rxDec').inputValue(),'20');
+  await reopenedToggle.click();
+  await reopenedHistory.filter({hasText:bareHex}).click();
+  assert.equal(await reopenedExpr.inputValue(),bareHex);
+  assert.equal(await reopened.locator('#rxHex').inputValue(),'0x0119');
+  await reopenedToggle.click();
+  await reopenedHistory.filter({hasText:'ans + 1'}).click();
+  assert.equal(await reopenedExpr.inputValue(),'ans + 1');
+  assert.equal(await reopened.locator('#rxHex').inputValue(),'0x81000001');
+  for(let value=1;value<=13;value++){
+    await reopenedExpr.fill(String(value));
+    await reopenedExpr.press('Enter');
+  }
+  for(let value=13;value>=2;value--){
+    await reopenedExpr.press('ArrowUp');
+    assert.equal(await reopenedExpr.inputValue(),String(value));
+  }
+  await reopenedExpr.press('ArrowUp');
+  assert.equal(await reopenedExpr.inputValue(),'2');
+  await reopenedToggle.click();
+  assert.equal(await reopenedHistory.count(),12);
+  assert.equal(await reopened.locator('#calcHistPop').evaluate(pop=>{
+    const {top,bottom}=pop.getBoundingClientRect();
+    const body=pop.closest('.util-body').getBoundingClientRect();
+    return top>=body.top&&bottom<=body.bottom;
+  }),true);
+  await reopened.locator('#calcHistClear').click();
+  assert.equal(await reopenedHistory.count(),0);
+  assert.equal(await reopened.locator('#calcHistList').textContent(),'暂无计算记录');
+  assert.equal(await reopened.evaluate(()=>localStorage.getItem('tools-workbench.radix.expression-history')),'[]');
+  await reopenedExpr.press('ArrowUp');
+  assert.equal(await reopenedExpr.inputValue(),'2');
   await closeApp(reopened);
   assert.deepEqual(errors,[]);
   console.log('Ctrl+K catalog: all five tools, pin/unpin, keyboard navigation and both themes passed.');
@@ -1354,7 +1728,7 @@ try{
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
   console.log('Log Collector anchors, metrics, background activity, saved files and context menu, and four viewport widths in both themes passed.');
-  console.log('Timestamp, unified Radix & ASCII, and Checksum & Codec interactions, clipboard, and four viewport widths in both themes passed.');
+  console.log('Timestamp, Radix & ASCII calculator, and Checksum & Codec interactions, clipboard, and four viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }catch(error){
   console.error(error);

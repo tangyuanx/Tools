@@ -13,7 +13,9 @@ const {restoreSession,saveSession}=require('./session.cjs');
 const {LogWorker,workerCommand}=require('./log-worker.cjs');
 app.setName('工具工作台');
 const profile=app.commandLine.getSwitchValue('user-data-dir');
+const backgroundSuite=path.isAbsolute(profile)&&app.commandLine.hasSwitch('workbench-background-suite');
 if(path.isAbsolute(profile))app.setPath('userData',profile);
+if(backgroundSuite&&process.platform==='darwin')app.setActivationPolicy('accessory');
 if(!app.requestSingleInstanceLock()){app.quit();}else{
 let pickEpoch=0;
 let savingSchedule=false;
@@ -66,7 +68,7 @@ async function requestClose(reason='quit'){
     return true;
   }catch(error){closing=false;closeReason=null;schedules?.reopen();throw error;}
 }
-app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.show();win.focus();}});
+app.on('second-instance',()=>{if(win&&!backgroundSuite){if(win.isMinimized())win.restore();win.show();win.focus();}});
 app.whenReady().then(async()=>{
   const store=app.getPath('userData');
   const scheduleFile=path.join(store,'schedules.json');
@@ -121,15 +123,18 @@ app.whenReady().then(async()=>{
   const visible=Number.isInteger(saved.x)&&Number.isInteger(saved.y)&&screen.getAllDisplays().some(({workArea:r})=>
     saved.x<=r.x+r.width-48&&saved.x+width>=r.x+48&&saved.y>=r.y&&saved.y<=r.y+r.height-40);
   win=new BrowserWindow({width,height,...(visible?position:{}),minWidth:560,minHeight:440,title:'工具工作台',icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#f1f2f4',show:false,frame:false,
-    webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true}});
+    focusable:!backgroundSuite,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:!backgroundSuite}});
   if((preferences.pinned??legacyWindow.always_on_top)===true)win.setAlwaysOnTop(true);
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',(event,url)=>{if(url!==page)event.preventDefault();});
   win.webContents.session.on('will-download',event=>event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   win.webContents.on('did-finish-load',()=>backend.setExcludedPids([win.webContents.getOSProcessId()]));
-  win.once('ready-to-show',()=>win.show());
-  win.on('close',event=>{if(!approvedClose){event.preventDefault();requestClose().catch(error=>dialog.showErrorBox('无法退出',error.message));}});
+  if(!backgroundSuite)win.once('ready-to-show',()=>win.show());
+  win.on('close',event=>{if(!approvedClose){event.preventDefault();requestClose().catch(error=>{
+    if(backgroundSuite)console.error(error);else dialog.showErrorBox('无法退出',error.message);
+  });}});
   win.on('closed',()=>{clearTimeout(windowSaveTimer);cancelPick();log.close();backend.dispose();win=null;app.quit();});
   for(const event of ['move','resize'])win.on(event,scheduleWindowSave);
   for(const event of ['maximize','unmaximize','enter-full-screen','leave-full-screen'])win.on(event,()=>emit('desktop:window-state',windowState()));
@@ -299,7 +304,7 @@ app.whenReady().then(async()=>{
   if(process.platform!=='darwin')win.removeMenu();
   log.connect();
   void win.loadURL(page);
-}).catch(error=>{log?.close();console.error(error);dialog.showErrorBox('无法启动工具工作台',error.stack||error.message);app.exit(1);});
+}).catch(error=>{log?.close();console.error(error);if(!backgroundSuite)dialog.showErrorBox('无法启动工具工作台',error.stack||error.message);app.exit(1);});
 app.on('before-quit',event=>{if(win&&!approvedClose){event.preventDefault();void requestClose();}});
 app.on('window-all-closed',()=>app.quit());
 }
