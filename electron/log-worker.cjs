@@ -26,9 +26,9 @@ class LogWorker extends EventEmitter{
 
   get busy(){return this.pending.size>0||this.state.busy;}
 
-  update(state){
+  update(state,rename){
     this.state=state;
-    this.emit('state',this.state);
+    this.emit('state',this.state,rename);
   }
 
   connect(){
@@ -62,7 +62,7 @@ class LogWorker extends EventEmitter{
     if(!request)return;
     this.pending.delete(packet.id);
     if(!packet.ok){request.reject(new Error(packet.error||unavailable));return;}
-    if(packet.state)this.update(packet.state);
+    if(packet.state)this.update(packet.state,request.operation==='rename'?request.value:undefined);
     request.resolve(this.state);
   }
 
@@ -79,7 +79,7 @@ class LogWorker extends EventEmitter{
     if(!this.child||this.closed)return Promise.reject(new Error(unavailable));
     const id=++this.sequence;
     return new Promise((resolve,reject)=>{
-      this.pending.set(id,{resolve,reject});
+      this.pending.set(id,{operation,value,resolve,reject});
       this.child.stdin.write(JSON.stringify({id,operation,value})+'\n');
     });
   }

@@ -49,6 +49,13 @@ function logIdle(){
   logAvailable();
   if(log.state.active)throw new Error('请先停止采集');
 }
+function requireSavedLog(file){
+  if(!savedLogs.has(file))throw new Error('找不到本次会话中保存的日志');
+}
+async function openSavedPath(file){
+  const error=await shell.openPath(file);
+  if(error)throw new Error(error);
+}
 async function requestClose(reason='quit'){
   if(closing)return false;
   if(reason==='quit'&&['checking','downloading','installing'].includes(updates?.state.phase))return false;
@@ -115,9 +122,13 @@ app.whenReady().then(async()=>{
   schedules.on('state',state=>{emit('desktop:schedules',state);emitToolActivity();});
   schedules.on('groups',groups=>emit('desktop:schedule-groups',groups));
   log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json')});
-  log.on('state',state=>{
+  log.on('state',(state,rename)=>{
+    if(rename){
+      savedLogs.delete(rename.file);
+      savedLogs.add(rename.destination);
+    }
     if(!state.active&&['saved','stopped'].includes(state.stage)&&state.lastFile)savedLogs.add(state.lastFile);
-    emit('desktop:log-state',state);
+    emit('desktop:log-state',rename?{...state,rename}:state);
   });
   const saved=preferences.bounds??preferences;
   const width=Number.isInteger(saved.width)?Math.max(560,saved.width):820;
@@ -241,19 +252,29 @@ app.whenReady().then(async()=>{
     }
     return log.state;
   });
-  handle('desktop:log-copy',mode=>{
-    const {output,lastFile}=log.state;
-    const name=lastFile?path.basename(lastFile):null;
-    const copies={output,name,filename:name,path:lastFile};
-    if(!Object.hasOwn(copies,mode)||!copies[mode])return false;
-    clipboard.writeText(copies[mode]);
-    return true;
-  });
   handle('desktop:log-open',async(file=log.state.lastFile)=>{
     if(!file)return;
-    if(!savedLogs.has(file))throw new Error('找不到本次会话中保存的日志');
-    const error=await shell.openPath(file);
-    if(error)throw new Error(error);
+    requireSavedLog(file);
+    await openSavedPath(file);
+  });
+  handle('desktop:log-open-directory',async file=>{
+    requireSavedLog(file);
+    await openSavedPath(path.dirname(file));
+  });
+  handle('desktop:log-rename',async(file,stem)=>{
+    requireSavedLog(file);
+    const name=typeof stem==='string'?stem.trim():'';
+    const extension=path.extname(file);
+    if(!name||name.endsWith('.')||name.length+extension.length>255
+      ||/[<>:"/\\|?*\x00-\x1f]/.test(name)
+      ||/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])\s*(?:\.|$)/i.test(name)){
+      throw new Error('文件名无效，请换一个名称。');
+    }
+    const destination=path.join(path.dirname(file),name+extension);
+    if(file===destination)return false;
+    logAvailable();
+    await log.request('rename',{file,destination});
+    return true;
   });
   handle('desktop:schedule-draft-release',releaseDraft);
   handle('desktop:schedule-save',async value=>{

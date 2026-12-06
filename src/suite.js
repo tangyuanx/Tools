@@ -444,9 +444,21 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   let picking=false;
   let busy=false;
   let fileMenu;
+  let editing;
   const copyMenu=$('logCopyMenu');
+  const savedName=$('logSavedName');
+  const renameForm=$('logRenameForm');
+  const renameInput=$('logRenameName');
   const recent=new Map();
   const saveTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hourCycle:'h23'});
+  const filename=file=>file.split(/[\\/]/).at(-1);
+
+  function showFilename(button,file){
+    if(button.dataset.path===file)return;
+    button.dataset.path=file;
+    button.textContent=filename(file);
+    button.title=file?'单击复制文件名，双击重命名，右键更多 · '+file:'';
+  }
 
   function render(){
     const running=state.active===true;
@@ -490,42 +502,40 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     const seconds=state.elapsedSeconds||0;
     $('logElapsed').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
     $('logSaved').hidden=!saved;
-    $('logSavedName').textContent=saved.split(/[\\/]/).at(-1);
-    $('logSavedName').title=saved?'单击复制文件名，右键更多 · '+saved:'';
+    showFilename(savedName,saved);
     setRunning(running);
   }
 
-  function renderRecent(){
-    $('logRecentList').replaceChildren(...[...recent.values()].reverse().map(({path,name,bytes,time})=>{
+  function recordSavedFile(file,bytes){
+    let entry=recent.get(file);
+    if(!entry){
       const row=document.createElement('li');
-      const filename=document.createElement('button');
-      filename.type='button';
-      filename.className='collector-filename';
-      filename.textContent=name;
-      filename.title='单击复制文件名，右键更多 · '+path;
-      const meta=document.createElement('time');
-      meta.dateTime=time.toISOString();
-      meta.textContent=formatBytes(bytes)+' · '+saveTime.format(time);
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='collector-filename';
+      button.setAttribute('aria-controls','logCopyMenu');
+      showFilename(button,file);
+      const actions=bindFileMenu(button);
+      const time=document.createElement('time');
       const copyPath=document.createElement('button');
       copyPath.type='button';
       copyPath.className='command-button collector-file-action';
       copyPath.textContent='复制路径';
+      copyPath.addEventListener('click',actions.path);
       const open=document.createElement('button');
       open.type='button';
       open.className=copyPath.className;
       open.textContent='打开日志';
-      const actions={
-        name:()=>copyText(name,'已复制文件名'),
-        path:()=>copyText(path,'已复制绝对路径'),
-        open:()=>openLog(path),
-      };
-      bindFileMenu(filename,actions);
-      copyPath.addEventListener('click',actions.path);
       open.addEventListener('click',actions.open);
-      row.append(filename,meta,copyPath,open);
-      return row;
-    }));
-    $('logRecent').hidden=recent.size===0;
+      row.append(button,time,copyPath,open);
+      entry={row,button,time};
+      recent.set(file,entry);
+    }
+    const now=new Date();
+    entry.time.dateTime=now.toISOString();
+    entry.time.textContent=formatBytes(bytes)+' · '+saveTime.format(now);
+    $('logRecentList').prepend(entry.row);
+    $('logRecent').hidden=false;
   }
 
   function closeFileMenu(restoreFocus=false){
@@ -537,15 +547,24 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   function apply(value){
     if(!value||value.cancelled)return;
     if(value.lastFile!==state.lastFile||value.active!==state.active)closeFileMenu();
+    if(editing?.button===savedName&&!editing.saving&&(value.active||value.lastFile!==editing.file))closeRename();
     if(value.active){
       if(!state.active)activity='';
       if(value.detail?.startsWith('最近写入 '))activity=value.detail;
     }
-    if(!value.active&&value.lastFile&&['saved','stopped'].includes(value.stage)&&value.lastFile!==state.lastFile){
-      const path=value.lastFile;
-      recent.delete(path);
-      recent.set(path,{path,name:path.split(/[\\/]/).at(-1),bytes:value.byteCount||0,time:new Date()});
-      renderRecent();
+    if(value.rename){
+      const {file,destination}=value.rename;
+      const entry=recent.get(file);
+      if(entry){
+        recent.get(destination)?.row.remove();
+        recent.delete(file);
+        recent.set(destination,entry);
+        showFilename(entry.button,destination);
+      }
+    }
+    if(!value.active&&value.lastFile&&['saved','stopped'].includes(value.stage)
+      &&value.lastFile!==state.lastFile&&value.lastFile!==value.rename?.destination){
+      recordSavedFile(value.lastFile,value.byteCount||0);
     }
     state=value;
     render();
@@ -559,20 +578,64 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     finally{busy=false;render();}
   }
 
-  async function copy(kind,message){
-    try{if(await desktop.copyLog(kind))toast(message);}
+  async function openSavedFile(open,file){
+    if(!file)return;
+    try{await open(file);}
     catch(error){toast(error.message);}
   }
 
-  async function openLog(...args){
-    try{await desktop.openLog(...args);}
-    catch(error){toast(error.message);}
+  function closeRename(restoreFocus=false){
+    if(!editing)return;
+    const {button}=editing;
+    editing=undefined;
+    renameForm.hidden=true;
+    button.hidden=false;
+    if(restoreFocus)button.focus({preventScroll:true});
   }
 
-  function bindFileMenu(button,actions){
-    button.addEventListener('click',actions.name);
+  function beginRename(button){
+    const file=button.dataset.path;
+    if(editing?.saving||!file)return;
+    closeRename();
+    editing={button,file,saving:false};
+    renameInput.value=filename(file).slice(0,-4);
+    renameInput.removeAttribute('aria-invalid');
+    button.after(renameForm);
+    button.hidden=true;
+    renameForm.hidden=false;
+    renameInput.focus();
+    renameInput.select();
+  }
+
+  function bindFileMenu(button){
+    const actions={
+      name:()=>copyText(filename(button.dataset.path),'已复制文件名'),
+      path:()=>copyText(button.dataset.path,'已复制绝对路径'),
+      open:()=>openSavedFile(desktop.openLog,button.dataset.path),
+      directory:()=>openSavedFile(desktop.openLogDirectory,button.dataset.path),
+      rename:()=>beginRename(button),
+    };
+    let copyTimer;
+    button.addEventListener('click',event=>{
+      clearTimeout(copyTimer);
+      if(event.detail===0)void actions.name();
+      if(event.detail===1){
+        const file=button.dataset.path;
+        copyTimer=setTimeout(()=>{
+          if(button.isConnected&&file===button.dataset.path)void actions.name();
+        },500);
+      }
+    });
+    button.addEventListener('dblclick',()=>{clearTimeout(copyTimer);actions.rename();});
+    button.addEventListener('keydown',event=>{
+      if(event.key!=='F2')return;
+      event.preventDefault();
+      clearTimeout(copyTimer);
+      actions.rename();
+    });
     button.addEventListener('contextmenu',event=>{
       event.preventDefault();
+      clearTimeout(copyTimer);
       fileMenu={button,actions};
       const anchor=button.getBoundingClientRect();
       const point=event.clientX||event.clientY?{x:event.clientX,y:event.clientY}:{x:anchor.left,y:anchor.bottom};
@@ -581,6 +644,7 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
       copyMenu.style.top=Math.max(4,Math.min(point.y,innerHeight-copyMenu.offsetHeight-4))+'px';
       $('logCopyFilename').focus();
     });
+    return actions;
   }
 
   async function cancelPick(){
@@ -608,21 +672,42 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   $('logConnect').addEventListener('click',()=>void act(desktop.connectLog));
   $('logOutputChange').addEventListener('click',()=>void act(desktop.chooseLogOutput));
   $('logOutputPath').addEventListener('click',()=>void copyText(state.output,'已复制保存目录'));
-  const latestActions={
-    name:()=>copy('name','已复制文件名'),
-    path:()=>copy('path','已复制绝对路径'),
-    open:()=>openLog(),
-  };
-  bindFileMenu($('logSavedName'),latestActions);
+  const latestActions=bindFileMenu(savedName);
   $('logCopyPath').addEventListener('click',latestActions.path);
   $('logOpen').addEventListener('click',latestActions.open);
-  for(const [id,action] of [['logCopyFilename','name'],['logCopyAbsolute','path'],['logOpenFromMenu','open']]){
+  for(const [id,action] of [['logCopyFilename','name'],['logCopyAbsolute','path'],['logOpenFromMenu','open'],
+    ['logOpenDirectory','directory'],['logRenameFromMenu','rename']]){
     $(id).addEventListener('click',()=>{
       const work=fileMenu?.actions[action];
       closeFileMenu(true);
       work?.();
     });
   }
+  const renameSave=$('logRenameSave');
+  const renameCancel=$('logRenameCancel');
+  const keepRenameFocus=()=>document.body.dataset.tool==='collector'
+    &&(document.activeElement===document.body||renameForm.contains(document.activeElement));
+  renameCancel.addEventListener('click',()=>closeRename(true));
+  renameInput.addEventListener('input',()=>renameInput.removeAttribute('aria-invalid'));
+  renameForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(!editing||editing.saving)return;
+    const {file}=editing;
+    editing.saving=true;
+    renameInput.readOnly=renameSave.disabled=renameCancel.disabled=true;
+    try{
+      const renamed=await desktop.renameLog(file,renameInput.value);
+      closeRename(keepRenameFocus());
+      if(renamed)toast('日志已重命名');
+    }catch(error){
+      editing.saving=false;
+      renameInput.setAttribute('aria-invalid','true');
+      if(keepRenameFocus())renameInput.focus();
+      toast(error.message);
+    }finally{
+      renameInput.readOnly=renameSave.disabled=renameCancel.disabled=false;
+    }
+  });
   document.addEventListener('pointerdown',event=>{
     if(fileMenu&&!copyMenu.contains(event.target))closeFileMenu();
   });
@@ -631,6 +716,9 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     if(fileMenu){
       event.preventDefault();
       closeFileMenu(true);
+    }else if(editing&&renameForm.contains(event.target)){
+      event.preventDefault();
+      if(!editing.saving)closeRename(true);
     }else if(picking){
       event.preventDefault();
       void cancelPick();
@@ -639,5 +727,5 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   desktop.onLogState?.(apply);
   desktop.logState?.().then(apply).catch(error=>toast(error.message));
   render();
-  return {leave(){closeFileMenu();void cancelPick();}};
+  return {leave(){closeFileMenu();if(!editing?.saving)closeRename();void cancelPick();}};
 }

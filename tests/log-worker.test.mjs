@@ -40,6 +40,25 @@ test('collector IPC rejects a crash and makes reconnect available',async()=>{
   await setImmediate();
 });
 
+test('collector IPC associates a successful rename with its state update',async()=>{
+  const {worker,child}=fixture();
+  const rename={file:'/logs/old.log',destination:'/logs/new.log'};
+  const events=[];
+  worker.on('state',(...args)=>events.push(args));
+  const failed=worker.request('rename',rename);
+  const rejected=assert.rejects(failed,/同名日志/);
+  child.stdout.write('{"id":1,"ok":false,"error":"同名日志"}\n');
+  await rejected;
+  assert.deepEqual(events,[]);
+
+  const saved=worker.request('rename',rename);
+  const next={stage:'saved',lastFile:rename.destination};
+  child.stdout.write(JSON.stringify({id:2,ok:true,state:next})+'\n');
+  assert.deepEqual(await saved,next);
+  assert.deepEqual(events,[[next,rename]]);
+  worker.close();
+});
+
 test('the packaged collector never launches a system Python interpreter',()=>{
   const command=workerCommand({packaged:true,resources:'/app/resources',root:'/app',python:'wrong'});
   assert.match(command.file,/log-worker[\\/]LogCaptureWorker\.exe$/);

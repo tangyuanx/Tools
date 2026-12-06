@@ -36,6 +36,7 @@ def run(config):
         'start': lambda _: collector.start(),
         'stop': lambda _: collector.stop(),
         'output': collector.set_output,
+        'rename': collector.rename_saved,
     }
     next_poll = time.monotonic() + 0.3
     threading.Thread(target=read_requests, args=(requests,), daemon=True).start()

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdtemp,writeFile,readFile,mkdir,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,mkdir,rm,stat} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -629,9 +629,10 @@ try{
   const recentRows=page.locator('#logRecentList li');
   const logFolder=path.join(temp,'测试日志'.repeat(12),'仅用于验证长路径截断'.repeat(8));
   const firstLog=path.join(logFolder,'基准文件名'.repeat(16)+'.log');
-  const secondLog=path.join(logFolder,'第二份日志.log');
+  const secondLog=path.join(temp,'历史日志','第二份日志.log');
   const sessionName='MobaXterm · '+'用于验证长会话名称截断的测试会话'.repeat(8);
   await mkdir(logFolder,{recursive:true});
+  await mkdir(path.dirname(secondLog));
   await writeFile(firstLog,'x'.repeat(190874));
   await writeFile(secondLog,'x'.repeat(190874));
 
@@ -640,6 +641,7 @@ try{
   await desktop.evaluate(({app,BrowserWindow,clipboard,dialog,ipcMain,shell},{firstLog,secondLog,logFolder,sessionName})=>{
     const window=BrowserWindow.getAllWindows()[0];
     const {join,dirname}=process.getBuiltinModule('node:path');
+    const {existsSync,renameSync}=process.getBuiltinModule('node:fs');
     const appRequire=process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(),'electron','main.cjs'));
     const {LogWorker}=appRequire('./log-worker.cjs');
     let worker,pick,saveIndex=0;
@@ -656,7 +658,13 @@ try{
         worker=this;
         this.child??={stdin:{end(){}}};
         this.request=async(operation,value)=>{
-          this.update({...this.state,...transitions[operation](value)});
+          if(operation==='rename'){
+            const {file,destination}=value;
+            if(existsSync(destination))throw new Error('该目录已有同名日志，请换一个名称。');
+            renameSync(file,destination);
+            const lastFile=this.state.lastFile===file?destination:this.state.lastFile;
+            this.update({...this.state,lastFile},value);
+          }else this.update({...this.state,...transitions[operation](value)});
           return this.state;
         };
         this.update({...base,stage:'unavailable',detail:'采集引擎无法启动，请检查安装或重试。'});
@@ -761,7 +769,7 @@ try{
   await checkCopy(savedName,path.basename(firstLog));
   await checkCopy(page.locator('#logCopyPath'),firstLog);
 
-  const menuLabels=['复制文件名','复制绝对路径','打开日志'];
+  const menuLabels=['复制文件名','复制绝对路径','打开日志','打开所在目录','重命名'];
   const menuAt={x:12,y:12};
   async function openLogMenu(){
     await savedName.click({button:'right',position:menuAt});
@@ -791,7 +799,69 @@ try{
   await logMenu.getByRole('button',{name:menuLabels[2]}).click();
   await recentRows.last().getByRole('button',{name:'打开日志'}).click();
   await assert.rejects(page.evaluate(file=>window.desktop.openLog(file),source),/找不到本次会话中保存的日志/);
-  assert.deepEqual(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteOpenedLogs),[firstLog,firstLog,secondLog]);
+  await openLogMenu();
+  await logMenu.getByRole('button',{name:'打开所在目录'}).click();
+  const olderLogName=recentRows.last().locator('.collector-filename');
+  await olderLogName.click({button:'right'});
+  await logMenu.getByRole('button',{name:'打开所在目录'}).click();
+  await assert.rejects(page.evaluate(file=>window.desktop.openLogDirectory(file),source),/找不到本次会话中保存的日志/);
+  await assert.rejects(page.evaluate(file=>window.desktop.renameLog(file,'其他文件'),source),/找不到本次会话中保存的日志/);
+  const openedLogs=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteOpenedLogs);
+  assert.deepEqual(await openedLogs(),[firstLog,firstLog,secondLog,logFolder,path.dirname(secondLog)]);
+
+  const renameInput=page.getByRole('textbox',{name:'日志文件名（保留 .log 扩展名）'});
+  const clipboardCount=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteClipboardWrites.length);
+  const writesBeforeRename=await clipboardCount();
+  await savedName.dblclick();
+  await renameInput.waitFor();
+  assert.equal(await renameInput.evaluate(input=>input.value.slice(input.selectionStart,input.selectionEnd)),path.basename(firstLog,'.log'));
+  await page.screenshot({path:path.join(evidence,'collector-rename.png')});
+  await renameInput.fill('../越界');
+  await renameInput.press('Enter');
+  await page.getByText('文件名无效，请换一个名称。',{exact:true}).waitFor();
+  const duplicate=path.join(logFolder,'重复.log');
+  await writeFile(duplicate,'已有日志');
+  await renameInput.fill('重复');
+  await renameInput.press('Enter');
+  await page.getByText('该目录已有同名日志，请换一个名称。',{exact:true}).waitFor();
+  assert.equal(await readFile(duplicate,'utf8'),'已有日志');
+  assert.equal((await stat(firstLog)).size,190874);
+  await renameInput.fill('巡检完成');
+  await renameInput.press('Enter');
+  await savedName.and(page.getByRole('button',{name:'巡检完成.log',exact:true})).waitFor();
+  const renamedLog=path.join(logFolder,'巡检完成.log');
+  await assert.rejects(stat(firstLog),{code:'ENOENT'});
+  assert.equal(await readFile(renamedLog,'utf8'),'x'.repeat(190874));
+  assert.deepEqual(await recentRows.locator('.collector-filename').allTextContents(),['巡检完成.log',path.basename(secondLog)]);
+  assert.equal(await clipboardCount(),writesBeforeRename);
+  await checkCopy(savedName,'巡检完成.log');
+  await checkCopy(recentRows.first().getByRole('button',{name:'复制路径'}),renamedLog);
+  await page.locator('#logOpen').click();
+  await assert.rejects(page.evaluate(file=>window.desktop.openLog(file),firstLog),/找不到本次会话中保存的日志/);
+  assert.equal((await openedLogs()).at(-1),renamedLog);
+
+  await olderLogName.dblclick();
+  await renameInput.fill('取消的名称');
+  await renameInput.press('Escape');
+  await olderLogName.and(page.getByRole('button',{name:path.basename(secondLog),exact:true})).waitFor();
+  assert.equal(await olderLogName.evaluate(button=>button===document.activeElement),true);
+  await olderLogName.click({button:'right'});
+  await logMenu.getByRole('button',{name:'重命名'}).click();
+  await renameInput.fill('历史日志已复核');
+  await renameInput.press('Enter');
+  await olderLogName.and(page.getByRole('button',{name:'历史日志已复核.log',exact:true})).waitFor();
+  assert.equal((await stat(path.join(path.dirname(secondLog),'历史日志已复核.log'))).size,190874);
+  assert.equal(await savedName.textContent(),'巡检完成.log');
+  await savedName.press('F2');
+  await renameInput.press('Enter');
+  await renameInput.waitFor({state:'hidden'});
+  assert.equal(await savedName.textContent(),'巡检完成.log');
+
+  // Restore the long title for the existing truncation and layout checks.
+  await savedName.press('F2');
+  await renameInput.fill(path.basename(firstLog,'.log'));
+  await renameInput.press('Enter');
+  await savedName.and(page.getByRole('button',{name:path.basename(firstLog),exact:true})).waitFor();
   await page.locator('#toast').waitFor({state:'hidden'});
 
   await page.keyboard.press('Control+K');
@@ -1728,7 +1798,7 @@ try{
   console.log('Version and update: check, retry, current, available, progress, busy lock, unsaved confirmation and install request passed.');
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
-  console.log('Log Collector anchors, metrics, background activity, saved files and context menu, and four viewport widths in both themes passed.');
+  console.log('Log Collector anchors, metrics, background activity, saved-log rename, directory actions, and four viewport widths in both themes passed.');
   console.log('Timestamp, Radix & ASCII calculator, and Checksum & Codec interactions, clipboard, and four viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }catch(error){

@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('desktop',{
   saveSchedule:value=>call('schedule-save',value),scheduleAction:(id,action)=>call('schedule-action',id,action),releaseScheduleDraft:()=>call('schedule-draft-release'),onSchedules:callback=>listen('schedules',callback),
   moveSchedule:(id,position)=>call('schedule-move',id,position),saveScheduleGroup:value=>call('schedule-group-save',value),scheduleGroupAction:(id,action)=>call('schedule-group-action',id,action),onScheduleGroups:callback=>listen('schedule-groups',callback),
   logState:()=>call('log-state'),connectLog:()=>call('log-connect'),pickLog:()=>call('log-pick'),cancelLogPick:()=>call('log-cancel-pick'),
-  retryLog:()=>call('log-retry'),toggleLog:()=>call('log-toggle'),chooseLogOutput:()=>call('log-output'),copyLog:mode=>call('log-copy',mode),openLog:(...args)=>call('log-open',...args),onLogState:callback=>listen('log-state',callback),
+  retryLog:()=>call('log-retry'),toggleLog:()=>call('log-toggle'),chooseLogOutput:()=>call('log-output'),openLog:(...args)=>call('log-open',...args),onLogState:callback=>listen('log-state',callback),
+  renameLog:(file,name)=>call('log-rename',file,name),openLogDirectory:file=>call('log-open-directory',file),
   onToolActivity:callback=>listen('tool-activity',callback),
   onQueue:callback=>listen('queue',callback),onClose:callback=>listen('request-close',callback),onOpen:callback=>listen('open-request',callback),onSave:callback=>listen('save-request',callback),onWindowState:callback=>listen('window-state',callback)
 });

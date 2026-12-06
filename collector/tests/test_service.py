@@ -91,3 +91,43 @@ class CollectorServiceTests(unittest.TestCase):
             self.collector.set_output(str(self.destination / 'other'))
         self.assertEqual(Collector(self.config, lambda _: None).snapshot()['output'], str(self.destination))
         self.assertIsNone(Collector(self.config, lambda _: None).snapshot()['session'])
+
+    def test_rename_saved_log_updates_latest_and_preserves_capture_bytes(self):
+        self.bind_session()
+        self.collector.start()
+        self.add(b'first\r\n')
+        self.collector.stop()
+        first = self.collector.last_file
+        renamed = first.with_name('第一次检查.log')
+        self.collector.rename_saved({'file': str(first), 'destination': str(renamed)})
+        self.assertFalse(first.exists())
+        self.assertEqual(renamed.read_bytes(), b'first\r\n')
+        self.assertEqual(self.collector.snapshot()['lastFile'], str(renamed))
+
+        self.collector.start()
+        moved = renamed.with_name('已复核.log')
+        self.collector.rename_saved({'file': str(renamed), 'destination': str(moved)})
+        self.assertTrue(self.collector.snapshot()['active'])
+        self.assertIsNone(self.collector.snapshot()['lastFile'])
+        self.add(b'second\n')
+        self.collector.stop()
+        self.assertEqual(moved.read_bytes(), b'first\r\n')
+        self.assertEqual(self.collector.last_file.read_bytes(), b'second\n')
+
+    def test_rename_keeps_original_and_existing_target_on_error(self):
+        self.bind_session()
+        self.collector.start()
+        self.add(b'new\n')
+        self.collector.stop()
+        file = self.collector.last_file
+        existing = file.with_name('existing.log')
+        existing.write_bytes(b'existing\n')
+        with self.assertRaisesRegex(ValueError, '同名日志'):
+            self.collector.rename_saved({'file': str(file), 'destination': str(existing)})
+        self.assertEqual(file.read_bytes(), b'new\n')
+        self.assertEqual(existing.read_bytes(), b'existing\n')
+        self.assertEqual(self.collector.snapshot()['lastFile'], str(file))
+
+        file.unlink()
+        with self.assertRaisesRegex(ValueError, '已移动或删除'):
+            self.collector.rename_saved({'file': str(file), 'destination': str(file.with_name('new.log'))})

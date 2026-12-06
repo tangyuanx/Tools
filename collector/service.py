@@ -187,6 +187,25 @@ class Collector:
         self.detail = reason
         self.notify()
 
+    def rename_saved(self, value):
+        file = Path(value['file'])
+        destination = Path(value['destination'])
+        if self.capture.active and file == self.capture.target:
+            raise RuntimeError('请先停止并保存日志。')
+        try:
+            # Windows rename also rejects destinations created after this check.
+            if os.path.lexists(destination) and not (file == destination and file.samefile(destination)):
+                raise FileExistsError(destination)
+            file.rename(destination)
+        except FileExistsError as exc:
+            raise ValueError('该目录已有同名日志，请换一个名称。') from exc
+        except FileNotFoundError as exc:
+            raise ValueError('日志文件已移动或删除。') from exc
+        except OSError as exc:
+            raise ValueError('无法重命名日志，请检查文件是否被占用或目录是否可写。') from exc
+        if file == self.last_file:
+            self.last_file = destination
+
     def set_output(self, output):
         self.require_idle()
         if not isinstance(output, str) or not output:

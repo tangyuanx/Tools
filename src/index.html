@@ -133,6 +133,14 @@
         <div class="collector-saved" id="logSaved" hidden>
           <span data-icon="file" aria-hidden="true"></span>
           <button type="button" class="collector-filename" id="logSavedName" aria-controls="logCopyMenu"></button>
+          <form class="collector-rename" id="logRenameForm" hidden>
+            <div class="collector-rename-field">
+              <input id="logRenameName" aria-label="日志文件名（保留 .log 扩展名）" autocomplete="off" spellcheck="false">
+              <span aria-hidden="true">.log</span>
+            </div>
+            <button type="submit" class="icon-button" id="logRenameSave" data-icon="check" aria-label="保存文件名" title="保存文件名（Enter）"></button>
+            <button type="button" class="icon-button" id="logRenameCancel" data-icon="close" aria-label="取消重命名" title="取消重命名（Esc）"></button>
+          </form>
           <button class="command-button collector-file-action" id="logCopyPath" type="button">复制路径</button>
           <button class="command-button collector-file-action collector-secondary" id="logOpen" type="button">打开日志</button>
         </div>
@@ -424,13 +432,15 @@
   <button type="button" id="logCopyFilename">复制文件名</button>
   <button type="button" id="logCopyAbsolute">复制绝对路径</button>
   <button type="button" id="logOpenFromMenu">打开日志</button>
+  <button type="button" id="logOpenDirectory">打开所在目录</button>
+  <button type="button" id="logRenameFromMenu">重命名</button>
 </div>
 <dialog id="logHelpDialog" class="dialog help-dialog" aria-labelledby="logHelpTitle">
   <div class="dialog-heading"><h2 id="logHelpTitle">采集指定会话的日志</h2><button class="icon-button" data-close="logHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
   <div class="help-content">
     <p><strong>开启会话日志</strong>。在 MobaXterm 的 Settings → Configuration → Terminal 中启用 “Log terminal output to the following directory”，然后重新连接会话。</p>
     <p><strong>拖选目标会话</strong>。按住左下角「目标」准星，拖到目标的显示区、输入区或同一会话页面后松开。分屏时选择目标所在的那一格。按 Esc 取消。</p>
-    <p><strong>保存与复制</strong>。点击「停止并保存」生成独立日志。单击日志名称复制文件名，右键可复制绝对路径。单击保存目录可复制路径。</p>
+    <p><strong>保存与管理</strong>。点击「停止并保存」生成独立日志。单击名称复制文件名，双击名称重命名。右键可打开所在目录或复制绝对路径。单击保存目录可复制路径。</p>
   </div>
   <div class="dialog-footer"><button class="primary-button" data-close="logHelpDialog">知道了</button></div>
 </dialog>
