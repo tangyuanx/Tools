@@ -651,7 +651,7 @@ try{
       retry:()=>({stage:'ready',canStart:true,retryable:false,detail:''}),
       output:output=>({output}),
       start:()=>({stage:'running',active:true,lastFile:null,lineCount:1284,byteCount:190874,elapsedSeconds:258,detail:'最近写入 20:48:12 · 末行写入中'}),
-      stop:()=>({stage:'saved',active:false,lastFile:files[saveIndex++],detail:''}),
+      stop:()=>({stage:'saved',active:false,lastFile:files[saveIndex++]??firstLog,detail:''}),
     };
     LogWorker.prototype.connect=function(){
       if(!worker){
@@ -679,6 +679,7 @@ try{
       ipcMain.removeHandler(channel);
       ipcMain.handle(channel,async()=>({ok:true,value:await action()}));
     }
+    window.suiteUpdateCapture=()=>worker.update({...base,...transitions.start()});
     window.suiteBindLog=()=>{
       worker.update({...base,stage:'waiting',session:sessionName,retryable:true,detail:'等待会话日志'});
       pick(worker.state);
@@ -1577,165 +1578,245 @@ try{
     'long_release_line_'.repeat(30),
     '```',
   ].join('\n');
-  // Keep the app's real update controller, preload, close negotiation and file
-  // writes. Control the external package provider and intercept the installer.
-  await desktop.evaluate(({app,BrowserWindow},{availableVersion,releaseNotes})=>{
-    const window=BrowserWindow.getAllWindows()[0];
-    const {join}=process.getBuiltinModule('node:path');
-    const appRequire=process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(),'electron','main.cjs'));
-    const {ManualUpdates}=appRequire('./updates.cjs');
-    const check=ManualUpdates.prototype.check;
-    let update,reply,completeDownload;
-    const fixture={
-      downloads:0,
-      installs:[],
-      checkResult(result){reply(result);},
-      progress({transferred,total}){
-        update.set({phase:'downloading',transferred,total,progress:total?transferred/total*100:0});
-      },
-      downloaded(){completeDownload();},
-      reset(){update.set({phase:'idle',availableVersion:null,progress:0,transferred:undefined,total:undefined,error:null});},
-      installError(){update.set({phase:'error',error:'测试安装器已退出'});},
-    };
-    ManualUpdates.prototype.check=function(){
-      if(!update){
-        update=this;
-        this.state.supported=true;
-        this.updater={
-          async checkForUpdates(){
-            const result=await new Promise(resolve=>{reply=resolve;});
-            if(result==='error')throw new Error('fixture check failed');
-            update.available({version:result==='current'?app.getVersion():availableVersion,releaseNotes});
-            return {};
-          },
-          async downloadUpdate(){
-            fixture.downloads++;
-            await new Promise(resolve=>{
-              completeDownload=resolve;
-              fixture.progress({transferred:0,total:0});
-            });
-            update.set({phase:'downloaded',progress:100,error:null,total:10485760,transferred:10485760});
-          },
-          quitAndInstall(...args){fixture.installs.push(args);},
-        };
-      }
-      return check.call(this);
-    };
-    window.suiteUpdates=fixture;
-  },{availableVersion,releaseNotes});
+  // Exercise actual scheduling, IPC, rendering and close negotiation. Replace
+  // only GitHub and the Windows installer while the window stays offscreen.
   const driveUpdate=(action,value)=>desktop.evaluate(({BrowserWindow},[action,value])=>{
-    const fixture=BrowserWindow.getAllWindows()[0].suiteUpdates;
+    const window=BrowserWindow.getAllWindows()[0],fixture=window.suiteUpdates;
+    if(action==='page')return window.lastUpdatePage;
+    if(action==='installCount')return fixture.installs.length;
     if(typeof fixture[action]==='function')return fixture[action](value);
     return fixture[action];
   },[action,value]);
   const update=page.getByRole('dialog',{name:'版本与更新'});
+  const card=page.locator('#updateCard');
   const updateTitleButton=page.locator('#updateButton');
   const updateProgress=update.getByRole('progressbar');
   const updateDetail=update.locator('#updateDetail');
-  const recheck=update.getByRole('button',{name:'重新检查'});
-  const upgrade=update.getByRole('button',{name:'升级并重启'});
-  const closeUpdate=update.getByRole('button',{name:'关闭',exact:true});
+  const recheck=update.locator('#checkUpdate');
+  const primaryUpdate=update.locator('#installUpdate');
+  const closeUpdate=update.locator('#closeUpdate');
   const unsaved=page.locator('#quitDialog');
   const version=await updateTitleButton.textContent();
   const original=await editor.inputValue();
   const edited=original+'\necho Batch6-save-before-update';
   await editor.fill(edited);
-  async function waitForUpdateStatus(status){
-    await page.waitForFunction(status=>document.querySelector('#updateStatus').textContent===status,status);
-  }
-  async function assertUpdateLocked(){
-    assert.equal(await recheck.isDisabled(),true);
-    assert.equal(await closeUpdate.isDisabled(),true);
-    if(await upgrade.isVisible())assert.equal(await upgrade.isDisabled(),true);
-    await page.keyboard.press('Escape');
-    assert.equal(await update.isVisible(),true);
-    assert.equal(await page.evaluate(()=>window.desktop.closeWindow()),false);
-  }
-  for(const [index,theme] of ['light','dark'].entries()){
-    if(await page.locator('html').getAttribute('data-theme')!==theme)await page.locator('#themeButton').click();
-    await resize(index===0?560:1080,index===0?640:720);
-    await updateTitleButton.click();
-    await waitForUpdateStatus('正在检查新版本…');
-    await assertFlatDialog(update,'#updateBody');
-    assert.equal(await update.locator('#updateCurrent').textContent(),'当前版本 '+version);
-    await assertUpdateLocked();
-    await screenshot(`update-checking-${theme}`);
-    await driveUpdate('checkResult','error');
-    await waitForUpdateStatus('检查失败：更新失败，请检查 GitHub 网络连接后重试');
-    assert.equal(await recheck.isEnabled(),true);
-    assert.equal(await closeUpdate.isEnabled(),true);
-    assert.equal(await upgrade.isHidden(),true);
-    await screenshot(`update-error-${theme}`);
-
-    await recheck.click();
-    await assertUpdateLocked();
-    await driveUpdate('checkResult','current');
-    await waitForUpdateStatus('当前已是最新版本。');
-    assert.equal(await updateProgress.isHidden(),true);
-    assert.equal(await upgrade.isHidden(),true);
-    assert.equal(await closeUpdate.isEnabled(),true);
-    await screenshot(`update-current-${theme}`);
-
-    await recheck.click();
-    await assertUpdateLocked();
-    await driveUpdate('checkResult','available');
-    await waitForUpdateStatus('发现新版本 v'+availableVersion);
-    await upgrade.waitFor();
-    assert.equal(await upgrade.isEnabled(),true);
-    await page.mouse.move(0,0);
-    await assertBackground(upgrade,'--pri');
-    const notes=update.locator('#updateNotes');
-    assert.equal(await notes.locator('h3').textContent(),'更新摘要');
-    assert.equal(await notes.locator('li strong').textContent(),'修复');
-    assert.equal(await notes.getByText('发布说明').isVisible(),true);
-    assert.equal(await notes.locator('script,a,[onclick],.fixture').count(),0);
-    assert.equal(await notes.getByText('fixture-only').count(),0);
-    await assertDialogLayout(update);
-    await screenshot(`update-available-${theme}`);
-
-    await upgrade.click();
-    await update.getByText('已下载 0.0 MB',{exact:true}).waitFor();
-    assert.equal(await updateProgress.evaluate(el=>el.matches(':indeterminate')),true);
-    await driveUpdate('progress',{transferred:4194304,total:10485760});
-    await waitForUpdateStatus(`正在下载 v${availableVersion} · 40%`);
-    assert.equal(await updateDetail.textContent(),'4.0 / 10.0 MB');
-    assert.equal(await updateProgress.evaluate(el=>el.value),40);
-    await assertUpdateLocked();
-    await assertDialogLayout(update);
-    await screenshot(`update-downloading-${theme}`);
-
-    await driveUpdate('downloaded');
-    await unsaved.getByText('保存修改后升级并重启？',{exact:true}).waitFor();
-    await assertFlatDialog(unsaved,'#quitDescription');
-    assert.match(await unsaved.locator('#quitDescription').textContent(),/^1 个文件/);
-    assert.deepEqual(await driveUpdate('installs'),[]);
-    await screenshot(`update-unsaved-${theme}`);
-    if(index===0){
-      await unsaved.getByRole('button',{name:'暂不升级'}).click();
-      await waitForUpdateStatus(`v${availableVersion} 已下载并通过校验。`);
-      assert.equal(await editor.inputValue(),edited);
-      assert.equal((await readFile(source,'utf8')).replaceAll('\r\n','\n').trimEnd(),original.trimEnd());
-      await upgrade.click();
-      await unsaved.waitFor();
-      assert.equal(await driveUpdate('downloads'),1);
-      await unsaved.getByRole('button',{name:'暂不升级'}).click();
-      await unsaved.waitFor({state:'hidden'});
-      await closeUpdate.click();
-      await driveUpdate('reset');
-    }else{
-      await unsaved.getByRole('button',{name:'保存并升级',exact:true}).click();
-      await unsaved.waitFor({state:'hidden'});
-      await waitForUpdateStatus('校验完成，正在重启…');
-      assert.deepEqual(await driveUpdate('installs'),[[true,true]]);
-      assert.equal((await readFile(source,'utf8')).replaceAll('\r\n','\n'),edited);
-      await assertUpdateLocked();
-      assert.equal(await updateProgress.evaluate(el=>el.value),100);
-      await screenshot(`update-installing-${theme}`);
-      await driveUpdate('installError');
-      await waitForUpdateStatus('升级失败：测试安装器已退出');
-      await closeUpdate.click();
+  await editor.focus();
+  await desktop.evaluate(async({BrowserWindow,powerMonitor},{availableVersion,releaseNotes})=>{
+    const window=BrowserWindow.getAllWindows()[0];
+    const {EventEmitter}=process.getBuiltinModule('node:events');
+    const {join}=process.getBuiltinModule('node:path');
+    const updater=new EventEmitter();
+    const file=join(process.cwd(),'verified.exe'),sha512='test installer hash';
+    let reply,download,install;
+    const fixture={
+      checks:0,downloads:0,installs:[],
+      checkResult(result){reply(result);},
+      activity(){window.emit('focus');powerMonitor.emit('resume');},
+      progress({transferred,total}){updater.emit('download-progress',{transferred,total,percent:total?transferred/total*100:0});},
+      downloadResult(result){download(result);},
+      installResult(result){install(result);},
+    };
+    updater.checkForUpdates=async()=>{
+      fixture.checks++;
+      const result=await new Promise(resolve=>{reply=resolve;});
+      if(result==='error')throw new Error('fixture check failed');
+      if(result==='current')return {isUpdateAvailable:false};
+      return {isUpdateAvailable:true,updateInfo:{version:result==='newer'?'9999.6.1':availableVersion,releaseNotes,
+        files:[{url:'verified.exe',sha512,size:10485760}]}};
+    };
+    updater.downloadUpdate=async token=>{
+      fixture.downloads++;
+      const result=await new Promise(resolve=>{download=resolve;});
+      if(token.cancelled){
+        fixture.progress({transferred:10485760,total:10485760});
+        updater.emit('update-downloaded',{version:availableVersion});
+      }
+      if(result==='error')throw new Error('fixture download failed');
+      return [file];
+    };
+    window.suiteUpdates=fixture;
+    fixture.restart=()=>window.startUpdateFixture({platform:'win32',packaged:true,updater,startupDelay:25,launchInstaller:async cache=>{
+      fixture.installs.push(cache);
+      if(await new Promise(resolve=>{install=resolve;})==='error')throw new Error('fixture installer failed');
+    }});
+    await fixture.restart();
+  },{availableVersion,releaseNotes});
+  const waitForCount=async(key,count)=>{
+    const stop=Date.now()+5000;
+    while(await driveUpdate(key)!==count){
+      assert.ok(Date.now()<stop,`等待更新夹具 ${key} = ${count}`);
+      await new Promise(resolve=>setTimeout(resolve,25));
     }
+  };
+  const waitForUpdateStatus=status=>page.waitForFunction(expected=>document.querySelector('#updateStatus').textContent===expected,status);
+  const waitForBadge=status=>page.waitForFunction(expected=>document.querySelector('#updateButton').dataset.status===expected,status);
+  const openDetails=()=>updateTitleButton.click();
+  const releaseUrl='https://github.com/tangyuanx/Tools/releases/tag/v'+availableVersion;
+  await waitForCount('checks',1);
+  await driveUpdate('checkResult','available');
+  await card.getByRole('heading',{name:'发现新版本 v'+availableVersion}).waitFor();
+  assert.equal(await editor.evaluate(el=>el===document.activeElement),true);
+  assert.deepEqual(await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()
+    .map(window=>[window.isVisible(),window.isFocused(),window.webContents.isOffscreen()])),[[false,false,true]]);
+  assert.match(await card.locator('#updateSummary').textContent(),/修复/);
+  await driveUpdate('activity');
+  assert.equal(await driveUpdate('checks'),1);
+  for(const tool of [collector,timestamp,radix,checksum,command]){
+    await tool.click();
+    await card.waitFor();
+    await waitForBadge('有更新');
+    assert.equal(await update.isHidden(),true);
   }
+  if(await page.locator('html').getAttribute('data-theme')!=='light')await page.locator('#themeButton').click();
+  await resize(560,440);
+  assert.equal(await card.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return box.top>=40&&box.right<=innerWidth&&box.bottom<innerHeight&&el.scrollWidth<=el.clientWidth;
+  }),true);
+  await screenshot('update-reminder-light-narrow');
+  await card.getByRole('button',{name:'稍后',exact:true}).click();
+  await card.waitFor({state:'hidden'});
+  await waitForBadge('');
+  await openDetails();
+  assert.match(await update.locator('#updateReminder').textContent(),/24 小时/);
+  await assertFlatDialog(update,'#updateBody');
+  assert.equal(await update.locator('#updateCurrent').textContent(),'当前版本 '+version);
+  assert.equal(await primaryUpdate.isEnabled(),true);
+  await recheck.click();
+  await waitForUpdateStatus('正在检查新版本…');
+  assert.equal(await closeUpdate.isEnabled(),true);
+  await driveUpdate('checkResult','error');
+  await waitForUpdateStatus('检查失败：请检查 GitHub 网络连接后重试');
+  assert.equal(await recheck.textContent(),'重试检查');
+  await update.locator('#updateReleasePage').click();
+  assert.equal(await driveUpdate('page'),releaseUrl);
+  await screenshot('update-check-error-light');
+  await recheck.click();
+  await waitForCount('checks',3);
+  await driveUpdate('checkResult','current');
+  await waitForUpdateStatus('当前已是最新版本。');
+  assert.equal(await primaryUpdate.isHidden(),true);
+  assert.equal(await updateProgress.isHidden(),true);
+  await screenshot('update-current-light');
+
+  await recheck.click();
+  await waitForCount('checks',4);
+  await driveUpdate('checkResult','available');
+  await waitForUpdateStatus('发现新版本 v'+availableVersion);
+  const notes=update.locator('#updateNotes');
+  assert.equal(await notes.locator('h3').textContent(),'更新摘要');
+  assert.equal(await notes.locator('li strong').textContent(),'修复');
+  assert.equal(await notes.getByText('发布说明').isVisible(),true);
+  assert.equal(await notes.locator('script,a,[onclick],.fixture').count(),0);
+  assert.equal(await notes.getByText('fixture-only').count(),0);
+  await assertDialogLayout(update);
+  await closeUpdate.click();
+  // A fresh scheduled discovery of a different version ignores the old snooze.
+  await desktop.evaluate(async({BrowserWindow})=>{
+    const window=BrowserWindow.getAllWindows()[0];
+    // Simulate a new release independently of the snoozed version.
+    const {EventEmitter}=process.getBuiltinModule('node:events');
+    const updater=new EventEmitter();
+    updater.checkForUpdates=async()=>({isUpdateAvailable:true,updateInfo:{version:'9999.6.1',releaseNotes:'新版本摘要'}});
+    await window.startUpdateFixture({platform:'win32',packaged:true,updater,startupDelay:25});
+  });
+  await card.getByRole('heading',{name:'发现新版本 v9999.6.1'}).waitFor();
+  await card.getByRole('button',{name:'跳过此版本'}).click();
+  await card.waitFor({state:'hidden'});
+  await openDetails();
+  assert.match(await update.locator('#updateReminder').textContent(),/已跳过/);
+  assert.equal(await primaryUpdate.isEnabled(),true);
+  await closeUpdate.click();
+
+  // Restore the controllable provider for download and install scenarios.
+  await driveUpdate('restart');
+  await waitForCount('checks',5);
+  await driveUpdate('checkResult','newer');
+  await waitForUpdateStatus('发现新版本 v9999.6.1');
+  await openDetails();
+  await primaryUpdate.click();
+  await waitForCount('downloads',1);
+  await update.getByText('已下载 0.0 MB',{exact:true}).waitFor();
+  assert.equal(await updateProgress.evaluate(el=>el.matches(':indeterminate')),true);
+  await driveUpdate('progress',{transferred:4194304,total:10485760});
+  await waitForUpdateStatus('正在下载 v9999.6.1 · 40%');
+  assert.equal(await updateDetail.textContent(),'4.0 / 10.0 MB');
+  await page.keyboard.press('Escape');
+  await update.waitFor({state:'hidden'});
+  await waitForBadge('下载中');
+  await openDetails();
+  await update.locator('#cancelUpdateDownload').click();
+  await waitForUpdateStatus('正在取消下载…');
+  await driveUpdate('downloadResult','success');
+  await waitForUpdateStatus('发现新版本 v9999.6.1');
+  assert.equal(await updateProgress.isHidden(),true);
+  assert.deepEqual(await driveUpdate('installs'),[]);
+
+  if(await page.locator('html').getAttribute('data-theme')!=='dark'){
+    await closeUpdate.click();
+    await page.locator('#themeButton').click();
+    await openDetails();
+  }
+  await resize(1080,720);
+  await primaryUpdate.click();
+  await waitForCount('downloads',2);
+  await update.getByText('已下载 0.0 MB',{exact:true}).waitFor();
+  await driveUpdate('progress',{transferred:2097152,total:10485760});
+  await screenshot('update-downloading-dark');
+  await driveUpdate('downloadResult','error');
+  await waitForUpdateStatus('下载失败：请检查 GitHub 网络连接后重试');
+  assert.equal(await primaryUpdate.textContent(),'重试下载');
+  await update.locator('#updateReleasePage').click();
+  assert.equal(await driveUpdate('page'),'https://github.com/tangyuanx/Tools/releases/tag/v9999.6.1');
+  await primaryUpdate.click();
+  await waitForCount('downloads',3);
+  await update.getByText('已下载 0.0 MB',{exact:true}).waitFor();
+  await driveUpdate('downloadResult','success');
+  await waitForUpdateStatus('v9999.6.1 已下载并通过校验。');
+  assert.equal(await unsaved.isHidden(),true);
+  assert.equal(await primaryUpdate.textContent(),'重启安装');
+  await waitForBadge('待安装');
+  await screenshot('update-downloaded-dark');
+
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteUpdateCapture());
+  await primaryUpdate.click();
+  await unsaved.getByText('保存修改后升级并重启？',{exact:true}).waitFor();
+  await assertFlatDialog(unsaved,'#quitDescription');
+  await waitForUpdateStatus('正在准备安装…');
+  assert.match(await unsaved.locator('#quitDescription').textContent(),/^1 个文件.*停止采集并保存日志/);
+  assert.equal(await page.evaluate(async()=>(await window.desktop.logState()).active),true);
+  assert.deepEqual(await driveUpdate('installs'),[]);
+  await screenshot('update-unsaved-dark');
+  await unsaved.getByRole('button',{name:'暂不升级'}).click();
+  await unsaved.waitFor({state:'hidden'});
+  await waitForUpdateStatus('v9999.6.1 已下载并通过校验。');
+  assert.equal(await editor.inputValue(),edited);
+  assert.equal(await page.evaluate(async()=>(await window.desktop.logState()).active),true);
+  assert.equal((await readFile(source,'utf8')).replaceAll('\r\n','\n').trimEnd(),original.trimEnd());
+
+  await primaryUpdate.click();
+  await unsaved.getByRole('button',{name:'保存并升级',exact:true}).click();
+  await page.waitForFunction(async()=>!(await window.desktop.logState()).active);
+  await waitForCount('installCount',1);
+  await driveUpdate('installResult','error');
+  await unsaved.waitFor({state:'hidden'});
+  await waitForUpdateStatus('安装失败：无法准备或启动安装程序，请重试或前往发布页面');
+  assert.equal((await readFile(source,'utf8')).replaceAll('\r\n','\n'),edited);
+  assert.equal(await primaryUpdate.textContent(),'重试安装');
+  await update.locator('#updateReleasePage').click();
+  assert.equal(await driveUpdate('page'),'https://github.com/tangyuanx/Tools/releases/tag/v9999.6.1');
+  await primaryUpdate.click();
+  await waitForUpdateStatus('正在准备安装…');
+  await waitForCount('installCount',2);
+  await driveUpdate('installResult','success');
+  await waitForUpdateStatus('正在重启以安装更新…');
+  assert.equal(await updateProgress.evaluate(el=>el.value),100);
+  assert.equal(await driveUpdate('downloads'),3);
+  const installs=await driveUpdate('installs');
+  assert.equal(installs.length,2);
+  assert.deepEqual(installs[0],installs[1]);
+  await screenshot('update-installing-dark');
+  await closeUpdate.click();
 
   await dragTab(checksum,command);
   const savedOrder=await order();
@@ -1792,10 +1873,25 @@ try{
   assert.equal(await reopened.evaluate(()=>localStorage.getItem('tools-workbench.radix.expression-history')),'[]');
   await reopenedExpr.press('ArrowUp');
   assert.equal(await reopenedExpr.inputValue(),'2');
+  await desktop.evaluate(async({BrowserWindow})=>{
+    const window=BrowserWindow.getAllWindows()[0];
+    const {EventEmitter}=process.getBuiltinModule('node:events');
+    const updater=new EventEmitter();
+    updater.checkForUpdates=()=>{
+      window.backgroundCheckPending=true;
+      return new Promise(()=>{});
+    };
+    await window.startUpdateFixture({platform:'win32',packaged:true,updater,startupDelay:10});
+  });
+  const closeDeadline=Date.now()+5000;
+  while(!await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].backgroundCheckPending)){
+    assert.ok(Date.now()<closeDeadline);
+    await new Promise(resolve=>setTimeout(resolve,25));
+  }
   await closeApp(reopened);
   assert.deepEqual(errors,[]);
   console.log('Ctrl+K catalog: all five tools, pin/unpin, keyboard navigation and both themes passed.');
-  console.log('Version and update: check, retry, current, available, progress, busy lock, unsaved confirmation and install request passed.');
+  console.log('Version and update: automatic non-focus reminder, five tools, reminders, cancellation, stage retries, safe close and install confirmation passed.');
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
   console.log('Log Collector anchors, metrics, background activity, saved-log rename, directory actions, and four viewport widths in both themes passed.');

@@ -2,7 +2,11 @@
 
 Windows 10/11 x64 桌面工具，集成命令定向、日志采集、时间换算、进制转换和校验与编码。界面采用 Loop 的黑白风格，支持浅色与深色主题，适合窄窗口并排使用。拖动左栏图标可调整顺序，按 `Ctrl+K` 可搜索并切换工具。切换工作区会保留编辑状态与正在运行的任务。
 
-下载 **Tools-Workbench-版本号-Windows-x64-Setup.exe**，安装后启动「工具工作台」。点击右上角版本号打开「版本与更新」，检查到新版本后可选择「升级并重启」，并查看下载进度。安装包见 [GitHub Releases](https://github.com/tangyuanx/Tools/releases/latest)。
+下载 **Tools-Workbench-版本号-Windows-x64-Setup.exe**，安装后启动「工具工作台」。安装包见 [GitHub Releases](https://github.com/tangyuanx/Tools/releases/latest)。
+
+使用 v0.2.3 或更早版本的用户需要手动升级一次。从 v0.2.4 起，Windows 安装版会自动提醒后续更新。
+
+Windows 安装版会在后台检查更新。发现新版本时，右下角会显示版本和更新摘要。可立即下载、稍后提醒（24 小时）或跳过此版本，也可随时点击右上角版本号查看详情和手动检查。下载期间可以收起或取消。下载并校验完成后，可继续工作，或选择「重启安装」并按提示保存文件、结束发送和采集任务。
 
 ## 命令定向
 

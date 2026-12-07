@@ -703,9 +703,9 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   overflow-wrap: anywhere;
 }
 #updateBody > p { margin: 0; }
-#updateStatus { min-height: 56px; }
+#updateReminder { color: var(--ink-2); font-size: 13px; }
 #updateDetail { color: var(--ink-2); font-variant-numeric: tabular-nums; }
-#updateProgress {
+#updateProgress, #updateCardProgress {
   display: block;
   appearance: none;
   width: 100%;
@@ -715,9 +715,9 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   background: var(--fill-soft);
   overflow: hidden;
 }
-#updateProgress::-webkit-progress-bar { background: var(--fill-soft); }
-#updateProgress::-webkit-progress-value { background: var(--ink-2); border-radius: 4px; }
-#updateProgress:indeterminate::-webkit-progress-bar {
+:is(#updateProgress,#updateCardProgress)::-webkit-progress-bar { background: var(--fill-soft); }
+:is(#updateProgress,#updateCardProgress)::-webkit-progress-value { background: var(--ink-2); border-radius: 4px; }
+:is(#updateProgress,#updateCardProgress):indeterminate::-webkit-progress-bar {
   background-image: linear-gradient(var(--ink-2), var(--ink-2));
   background-repeat: no-repeat;
   background-size: 28% 100%;
@@ -745,3 +745,23 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .update-notes pre{white-space:pre-wrap;background:var(--fill-soft);padding:8px;border-radius:4px}.update-notes pre code{padding:0;background:none}
 .update-notes blockquote{border-left:2px solid var(--stroke);padding-left:10px}.update-notes hr{border:0;border-top:1px solid var(--stroke);margin:12px 0}
 .update-notes table{border-collapse:collapse;width:100%;margin:9px 0}.update-notes th,.update-notes td{border:1px solid var(--stroke);padding:4px 6px;text-align:left}
+
+
+.update-card {
+  position: fixed;
+  inset: auto 16px 56px auto;
+  z-index: 35;
+  width: min(326px, calc(100vw - 80px));
+  padding: 14px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 6px 18px rgba(0,0,0,.12);
+}
+.update-card header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.update-card h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.update-card p { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.update-card progress { margin-top: 10px; }
+.update-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.update-card-actions button { font-size: 12px; min-height: 28px; padding: 4px 8px; }

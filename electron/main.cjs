@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,Menu,shell,net,clipboard,screen}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,Menu,shell,net,clipboard,screen,powerMonitor}=require('electron');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
@@ -8,7 +8,7 @@ const {SendQueue}=require('./queue.cjs');
 const {DeliveryBroker}=require('./delivery.cjs');
 const {ScheduleManager}=require('./schedules.cjs');
 const {createBackend}=require('./native/index.cjs');
-const {ManualUpdates,RELEASE_PAGE}=require('./updates.cjs');
+const {Updates,releasePage,launchWindowsInstaller}=require('./updates.cjs');
 const {restoreSession,saveSession}=require('./session.cjs');
 const {LogWorker,workerCommand}=require('./log-worker.cjs');
 app.setName('工具工作台');
@@ -56,27 +56,38 @@ async function openSavedPath(file){
   const error=await shell.openPath(file);
   if(error)throw new Error(error);
 }
+function resetClose(){
+  closing=false;approvedClose=false;closeReason=null;
+  schedules?.reopen();
+}
 async function requestClose(reason='quit'){
   if(closing)return false;
-  if(reason==='quit'&&['checking','downloading','installing'].includes(updates?.state.phase))return false;
   if(log.busy){
-    await dialog.showMessageBox(win,{type:'info',message:'操作完成后可关闭'});
+    if(reason==='update')throw new Error('采集操作正在进行，请稍后重试');
+    if(!backgroundSuite)await dialog.showMessageBox(win,{type:'info',message:'操作完成后可关闭'});
     return false;
   }
-  closing=true;closeReason=reason;cancelPick();
+  closing=true;closeReason=reason;
   try{
-    const capturing=log.state.active;
-    const sending=reason==='update'&&(queue.run||schedules.snapshot().some(job=>job.enabled));
-    if(capturing||sending){
-      const work=[capturing?'停止采集并保存日志':null,sending?'停止发送任务':null].filter(Boolean).join('、');
-      const confirm=await dialog.showMessageBox(win,{type:'question',message:reason==='update'?'确定升级并重启？':'正在采集',
-        detail:reason==='update'?`升级将${work}，确定继续吗？`:'退出将停止采集并保存日志，确定退出吗？',
-        buttons:['取消','继续'],defaultId:0,cancelId:0,noLink:true});
-      if(confirm.response!==1){closing=false;closeReason=null;return false;}
+    if(reason==='update'){
+      const work=[
+        log.state.active?'停止采集并保存日志':null,
+        queue.run||schedules.snapshot().some(job=>job.enabled)?'停止发送任务':null,
+      ].filter(Boolean);
+      emit('desktop:request-close',{reason,work});
+      return true;
     }
-    await Promise.all([queue?.stop(),schedules?.stopAll()]);emit('desktop:request-close',{reason});
+    cancelPick();
+    if(log.state.active){
+      const confirm=await dialog.showMessageBox(win,{type:'question',message:'正在采集',
+        detail:'退出将停止采集并保存日志，确定退出吗？',
+        buttons:['取消','继续'],defaultId:0,cancelId:0,noLink:true});
+      if(confirm.response!==1){resetClose();return false;}
+    }
+    await Promise.all([queue.stop(),schedules.stopAll()]);
+    emit('desktop:request-close',{reason});
     return true;
-  }catch(error){closing=false;closeReason=null;schedules?.reopen();throw error;}
+  }catch(error){resetClose();throw error;}
 }
 app.on('second-instance',()=>{if(win&&!backgroundSuite){if(win.isMinimized())win.restore();win.show();win.focus();}});
 app.whenReady().then(async()=>{
@@ -111,11 +122,29 @@ app.whenReady().then(async()=>{
     clearTimeout(windowSaveTimer);
     windowSaveTimer=setTimeout(()=>void saveWindow().catch(error=>console.warn('无法保存窗口位置',error.code)),250);
   }
-  const updater=process.platform==='win32'&&app.isPackaged?require('electron-updater').autoUpdater:null;
-  if(updater)updater.installDirectory=path.dirname(app.getPath('exe'));
-  updates=new ManualUpdates({updater,version:app.getVersion(),packaged:app.isPackaged,
-    fetchRelease:async url=>{const response=await net.fetch(url,{headers:{Accept:'application/vnd.github+json'}});if(!response.ok)throw new Error(`HTTP ${response.status}`);return response.json();}});
-  updates.on('state',state=>{if(state.phase==='error'&&closeReason==='update'){closing=false;approvedClose=false;closeReason=null;schedules?.reopen();}emit('desktop:update',state);});
+  const updater=!backgroundSuite&&process.platform==='win32'&&app.isPackaged?require('electron-updater').autoUpdater:null;
+  const updateOptions={
+    version:app.getVersion(),preferencesFile:path.join(store,'update-preferences.json'),
+    fetchRelease:async url=>{
+      const response=await net.fetch(url,{headers:{Accept:'application/vnd.github+json'}});
+      if(!response.ok)throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    },
+    launchInstaller:cache=>launchWindowsInstaller(cache,path.dirname(app.getPath('exe'))),
+  };
+  const updateState=state=>emit('desktop:update',state);
+  const checkOnActivity=()=>void updates.activity();
+  async function startUpdates(service){
+    if(updates){
+      service.state.revision=updates.snapshot().revision;
+      updates.stop();
+      updates.off('state',updateState);
+    }
+    updates=service;
+    updates.on('state',updateState);
+    await updates.start();
+  }
+  await startUpdates(new Updates({...updateOptions,updater,packaged:app.isPackaged}));
   backend=createBackend();broker=new DeliveryBroker(backend);queue=new SendQueue(broker.channel());
   schedules=new ScheduleManager({backend,broker,file:scheduleFile});await schedules.load();
   queue.on('state',state=>{emit('desktop:queue',state);emitToolActivity();});
@@ -149,7 +178,12 @@ app.whenReady().then(async()=>{
   win.on('close',event=>{if(!approvedClose){event.preventDefault();requestClose().catch(error=>{
     if(backgroundSuite)console.error(error);else dialog.showErrorBox('无法退出',error.message);
   });}});
-  win.on('closed',()=>{clearTimeout(windowSaveTimer);cancelPick();log.close();backend.dispose();win=null;app.quit();});
+  win.on('focus',checkOnActivity);
+  powerMonitor.on('resume',checkOnActivity);
+  win.on('closed',()=>{
+    powerMonitor.off('resume',checkOnActivity);
+    updates.stop();
+    clearTimeout(windowSaveTimer);cancelPick();log.close();backend.dispose();win=null;app.quit();});
   for(const event of ['move','resize'])win.on(event,scheduleWindowSave);
   for(const event of ['maximize','unmaximize','enter-full-screen','leave-full-screen'])win.on(event,()=>emit('desktop:window-state',windowState()));
   handle('desktop:config',()=>({platform:process.platform,version:app.getVersion(),accessibility:backend.permission(),window:windowState(),update:updates.snapshot(),session:restored,schedules:schedules.snapshot(),scheduleGroups:schedules.groupSnapshot(),toolActivity:{command:commandRunning()}}));
@@ -161,10 +195,25 @@ app.whenReady().then(async()=>{
     else win.maximize();
   });
   handle('desktop:window-close',()=>requestClose());
-  handle('desktop:update-check',()=>updates.check());
-  handle('desktop:update-download',()=>updates.download());
-  handle('desktop:update-page',()=>shell.openExternal(RELEASE_PAGE));
-  handle('desktop:update-install',()=>{if(updates.state.phase!=='downloaded')throw new Error('升级包尚未下载完成');return requestClose('update');});
+  if(backgroundSuite){
+    // External effects are replaced in the isolated offscreen suite.
+    win.startUpdateFixture=options=>startUpdates(new Updates({...updateOptions,...options}));
+  }
+  handle('desktop:update-check',()=>closing?updates.snapshot():updates.check());
+  handle('desktop:update-download',version=>closing?updates.snapshot():updates.download(version));
+  handle('desktop:update-cancel',()=>updates.cancelDownload());
+  handle('desktop:update-reminder',(version,choice)=>updates.remind(version,choice));
+  handle('desktop:update-page',()=>{
+    const url=releasePage(updates.snapshot().availableVersion);
+    if(backgroundSuite){win.lastUpdatePage=url;return;}
+    return shell.openExternal(url);
+  });
+  handle('desktop:update-install',async()=>{
+    if(closing||!updates.prepareInstall())return;
+    try{
+      if(!await requestClose('update'))updates.cancelInstall();
+    }catch(error){updates.fail('install',error);}
+  });
   handle('desktop:open',async()=>{
     unlocked();const selection=await dialog.showOpenDialog(win,{title:'打开 TXT 文件',properties:['openFile','multiSelections'],filters:[{name:'UTF-8 文本',extensions:['txt']} ]});
     const results=[];for(const file of selection.filePaths){try{results.push(await files.open(file));}catch(error){await dialog.showMessageBox(win,{type:'error',message:`无法打开 ${path.basename(file)}`,detail:error.message});}}
@@ -305,19 +354,41 @@ app.whenReady().then(async()=>{
   handle('desktop:schedule-group-action',(id,action)=>schedules.groupAction(id,action));
   handle('desktop:start',options=>{if(closing)throw new Error('请先完成退出或升级确认');if(picker)throw new Error('请先完成目标拾取');return queue.start(options||{});});
   handle('desktop:pause',()=>queue.pause());handle('desktop:resume',()=>queue.resume());handle('desktop:stop',()=>queue.stop());
+  handle('desktop:close-prepare',async()=>{
+    if(!closing||closeReason!=='update')return false;
+    try{
+      cancelPick();
+      await Promise.all([queue.stop(),schedules.stopAll()]);
+      return true;
+    }catch(error){
+      resetClose();
+      updates.fail('install',error);
+      return false;
+    }
+  });
   handle('desktop:close-response',async(confirm,activeId)=>{
     if(finalizingClose)return;
-    if(confirm!==true){closing=false;closeReason=null;schedules.reopen();return;}
+    if(confirm!==true){
+      resetClose();
+      updates.cancelInstall();
+      return;
+    }
     if(!closing)throw new Error('退出请求已取消');
     finalizingClose=true;
+    const installing=closeReason==='update';
     try{
+      cancelPick();
       await Promise.all([queue.stop(),schedules.stopAll(),saveWindow().catch(error=>console.warn('无法保存窗口位置',error.code))]);
       await saveSession(sessionFile,files,activeId);
       if(log.state.active)await log.request('stop');
+      if(installing)await updates.install();
       approvedClose=true;
-      if(closeReason==='update')updates.install();else win.close();
-    }catch(error){closing=false;approvedClose=false;closeReason=null;schedules.reopen();throw error;}
-    finally{finalizingClose=false;}
+      if(installing&&backgroundSuite){resetClose();return;}
+      if(installing)app.quit();else win.close();
+    }catch(error){
+      resetClose();
+      if(installing)updates.fail('install',error);else throw error;
+    }finally{finalizingClose=false;}
   });
   const edit={label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]};
   Menu.setApplicationMenu(Menu.buildFromTemplate([

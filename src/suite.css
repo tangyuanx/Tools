@@ -61,8 +61,15 @@
 .chrome-icon.is-pinned { color: var(--ink); }
 .chrome-icon.is-pinned svg { fill: currentColor; fill-opacity: .18; }
 .update-version { font-variant-numeric: tabular-nums; }
-.update-version.has-update { color: var(--ink); font-weight: 600; }
-.update-version.has-update::after { content: '有更新'; font-size: 10px; }
+.update-version[data-status]:not([data-status='']) { color: var(--ink); font-weight: 600; }
+.update-version[data-status]:not([data-status=''])::after {
+  content: attr(data-status);
+  margin-inline-start: 3px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--fill-soft);
+  font-size: 10px;
+}
 .window-controls { display: flex; align-items: stretch; height: 100%; margin-left: 6px; }
 .window-control { width: 42px; height: 100%; border-radius: 0; color: var(--ink-2); }
 .window-control svg { width: 11px; height: 11px; stroke-width: 1.4; }
