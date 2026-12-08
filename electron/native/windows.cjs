@@ -9,7 +9,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
   const GUI=koffi.struct('CmdWinGui',{cbSize:'uint32_t',flags:'uint32_t',active:'void *',focus:'void *',capture:'void *',menuOwner:'void *',moveSize:'void *',caret:'void *',caretRect:RECT});
   const ENUM=koffi.proto('int __stdcall CmdWinChildEnum(void *window, intptr_t param)');
   const api={
-    cursor:user.func('int __stdcall GetCursorPos(_Out_ CmdWinPoint *point)'),setCursor:user.func('int __stdcall SetCursorPos(int x, int y)'),fromPoint:user.func('void * __stdcall WindowFromPoint(CmdWinPoint point)'),ancestor:user.func('void * __stdcall GetAncestor(void *window, uint32_t flags)'),
+    cursor:user.func('int __stdcall GetCursorPos(_Out_ CmdWinPoint *point)'),fromPoint:user.func('void * __stdcall WindowFromPoint(CmdWinPoint point)'),ancestor:user.func('void * __stdcall GetAncestor(void *window, uint32_t flags)'),
     toClient:user.func('int __stdcall ScreenToClient(void *window, _Inout_ CmdWinPoint *point)'),toScreen:user.func('int __stdcall ClientToScreen(void *window, _Inout_ CmdWinPoint *point)'),clientRect:user.func('int __stdcall GetClientRect(void *window, _Out_ CmdWinRect *rect)'),iconic:user.func('int __stdcall IsIconic(void *window)'),metrics:user.func('int __stdcall GetSystemMetrics(int index)'),
     pid:user.func('uint32_t __stdcall GetWindowThreadProcessId(void *window, _Out_ uint32_t *pid)'),valid:user.func('int __stdcall IsWindow(void *window)'),enabled:user.func('int __stdcall IsWindowEnabled(void *window)'),visible:user.func('int __stdcall IsWindowVisible(void *window)'),
     className:user.func('int __stdcall GetClassNameW(void *window, _Out_ uint16_t *text, int length)'),title:user.func('int __stdcall GetWindowTextW(void *window, _Out_ uint16_t *text, int length)'),
@@ -20,6 +20,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     attach:user.func('int __stdcall AttachThreadInput(uint32_t from, uint32_t to, int attach)'),child:user.func('int __stdcall IsChild(void *parent, void *child)'),show:user.func('int __stdcall ShowWindow(void *window, int command)'),
     key:user.func('int16_t __stdcall GetAsyncKeyState(int key)'),post:user.func('intptr_t __stdcall SendMessageTimeoutW(void *window, uint32_t msg, uintptr_t wp, intptr_t lp, uint32_t flags, uint32_t timeout, _Out_ uintptr_t *result)'),
     input:user.func('uint32_t __stdcall SendInput(uint32_t count, const void *inputs, int size)'),
+    layout:user.func('void * __stdcall GetKeyboardLayout(uint32_t thread)'),mapKey:user.func('uint32_t __stdcall MapVirtualKeyExW(uint32_t code, uint32_t mode, void *layout)'),
     open:kernel.func('void * __stdcall OpenProcess(uint32_t access, int inherit, uint32_t pid)'),times:kernel.func('int __stdcall GetProcessTimes(void *process, _Out_ uint64_t *created, _Out_ uint64_t *exit, _Out_ uint64_t *kernel, _Out_ uint64_t *user)'),
     path:kernel.func('int __stdcall QueryFullProcessImageNameW(void *process, uint32_t flags, _Out_ uint16_t *name, _Inout_ uint32_t *size)'),close:kernel.func('int __stdcall CloseHandle(void *handle)'),thread:kernel.func('uint32_t __stdcall GetCurrentThreadId()'),error:kernel.func('uint32_t __stdcall GetLastError()'),
   };
@@ -89,6 +90,39 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
   }
   function clientPoint(t){const rect={};if(!api.clientRect(t.element,rect)||t.point.x<rect.left||t.point.y<rect.top||t.point.x>=rect.right||t.point.y>=rect.bottom)throw new Error('所选输入位置已不可用，请重新绑定');const point={...t.point};if(!api.toScreen(t.element,point))throw new Error('无法定位所选输入区');return point;}
   function checkNativeFocus(t){const focus=gui(t.focusThread).focus;if(!t.inputFocus||!api.valid(t.inputFocus)||!same(focus,t.inputFocus)||!within(t.window,focus))throw new Error('目标输入区的焦点已改变，已停止投递');}
+  function clickAt(point){
+    const desktop={x:api.metrics(76),y:api.metrics(77),width:api.metrics(78),height:api.metrics(79)};
+    function absolute(value,origin,extent){
+      const offset=value-origin;
+      if(extent<1||extent>65536||offset<0||offset>=extent)throw new Error('无法定位桌面输入区域');
+      // Pick the center of the pixel in SendInput's 16-bit coordinate space.
+      return Math.floor((offset+0.5)*65536/extent);
+    }
+    const bytes=Buffer.alloc(160);
+    function move(index,p){
+      bytes.writeInt32LE(absolute(p.x,desktop.x,desktop.width),index*40+8);
+      bytes.writeInt32LE(absolute(p.y,desktop.y,desktop.height),index*40+12);
+      bytes.writeUInt32LE(0x8000|0x4000|1,index*40+20);
+    }
+    move(0,point);
+    bytes.writeUInt32LE(2,40+20);
+    bytes.writeUInt32LE(4,80+20);
+    const previous={};if(!api.cursor(previous))throw new Error('无法读取指针位置');
+    move(3,previous);
+    // Win32 serializes a batch with respect to physical input. Including the
+    // restore here leaves later pointer movement alone, even during focus settling.
+    const sent=api.input(4,bytes,40);
+    if(sent===4)return;
+    if(sent>0){
+      const cursor={},atClick=api.cursor(cursor)&&cursor.x===point.x&&cursor.y===point.y;
+      // Best-effort cleanup of a short insertion. Never repeat the button down.
+      if(sent===2||atClick){
+        const start=sent===2?2:3,end=atClick?4:3;
+        api.input(end-start,bytes.subarray(start*40,end*40),40);
+      }
+    }
+    throw new Error('无法聚焦所选输入区，可能存在权限限制；未发送文字');
+  }
   async function activate(t,epoch){
     if(api.iconic(t.window))api.show(t.window,9);
     api.activate(t.window);
@@ -102,25 +136,19 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     if(!same(api.foreground(),t.window))throw new Error('无法激活目标窗口，未发送任何内容；请检查目标权限');
   }
   async function focusNative(t,epoch){
+    if(t.epoch!==epoch)throw new Error('发送已取消');
+    validate(t.id);
     const point=clientPoint(t);
     // Re-hit-test after activation: never click through a covering window.
     if(!same(api.fromPoint(point),t.element))throw new Error('所选输入区已被遮挡或改变，请重新绑定');
     if(modifiers()||(api.key(1)&0x8000)!==0)throw new Error('请先松开鼠标和修饰键，再重新发送');
-    const previous={};if(!api.cursor(previous)||!api.setCursor(point.x,point.y))throw new Error('无法定位目标输入区');
-    try{
-      if(t.epoch!==epoch||!same(api.foreground(),t.window)||!same(api.fromPoint(point),t.element))throw new Error('目标输入区已改变，未发送任何内容');
-      // SendInput keeps its own mouse event coordinates. SetCursorPos alone
-      // does not guarantee that a following injected button lands there.
-      const width=api.metrics(78),height=api.metrics(79);
-      if(width<2||height<2)throw new Error('无法定位桌面输入区域');
-      const x=Math.round((point.x-api.metrics(76))*65535/(width-1));
-      const y=Math.round((point.y-api.metrics(77))*65535/(height-1));
-      const bytes=Buffer.alloc(120);
-      for(let i=0;i<3;i++){bytes.writeInt32LE(x,i*40+8);bytes.writeInt32LE(y,i*40+12);bytes.writeUInt32LE(0x8000|0x4000|[1,2,4][i],i*40+20);}
-      if(api.input(3,bytes,40)!==3)throw new Error('无法聚焦所选输入区，可能存在权限限制；未发送文字');
-      // Let the target process the click before restoring the pointer.
+    if(!same(api.foreground(),t.window))throw new Error('目标输入区已改变，未发送任何内容');
+    // A classic console has one input surface. A shared terminal HWND cannot
+    // establish which pane is focused, so it still needs the bound point.
+    if(!t.consoleWindow||!same(gui(t.thread).focus,t.element)){
+      clickAt(point);
       await sleep(70);
-    }finally{const cursor={};if(api.cursor(cursor)&&cursor.x===point.x&&cursor.y===point.y)api.setCursor(previous.x,previous.y);}
+    }
     if(t.epoch!==epoch)throw new Error('发送已取消');
     const info=gui(t.thread),focus=info.focus;
     if(!api.valid(focus)||!(within(t.element,focus)||within(focus,t.element))||!within(t.window,focus)||!api.enabled(focus))throw new Error('所选区域未取得输入焦点，请选择实际文本框或终端输入区');
@@ -137,6 +165,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     const {pid,thread}=pidOf(element);if(!pid||excluded.has(pid))throw new Error('不能将工具自身绑定为目标');
     const className=text(element,api.className),processInfo=hostId.pid===pid?hostInfo:identity(pid),id=randomUUID();
     const terminal=nativeTerminal(className,processInfo.name),background=nativeEdit(className)||terminal;
+    const consoleWindow=same(element,window)&&/^ConsoleWindowClass$/i.test(className)&&/^(?:conhost|OpenConsole)$/i.test(processInfo.name);
     if(/^(Button|Static|ScrollBar|SysListView32|SysTreeView32|SysTabControl32|ToolbarWindow32)$/i.test(className))throw new Error('此区域不是文本输入区，请选择实际文本框或终端输入区');
     let automation=null;
     if(!background){
@@ -148,7 +177,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     // A page drop may be outside the terminal's own input rectangle. This
     // metadata is never used to click/focus a background terminal.
     if(terminal){const r={};if(!api.clientRect(element,r)||r.right<=r.left||r.bottom<=r.top)throw new Error('目标会话输入区已不可用');if(!contains(r,local)){local.x=Math.floor((r.left+r.right)/2);local.y=Math.floor((r.top+r.bottom)/2);}}
-    const t={id,element,window,pid,thread,className,created:processInfo.created,host:{...hostId,created:hostInfo.created,className:text(window,api.className)},terminal,background,automation,point:local,epoch:0,inputFocus:null};
+    const t={id,element,window,pid,thread,className,created:processInfo.created,host:{...hostId,created:hostInfo.created,className:text(window,api.className)},terminal,consoleWindow,background,automation,point:local,epoch:0,inputFocus:null};
     if(!background&&!automation)clientPoint(t);
     targets.set(id,t);
     try{validate(id);if(automation)await worker.call('commit',{targetId:automation.targetId});}catch(error){drop(id);throw error;}
@@ -161,12 +190,36 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     }
     return {id,name:displayName(hostInfo.name),title,sessionName,sessionKey,...(endpoint?{sessionAddress:endpoint.address,sessionPort:endpoint.port}:{}),detail:terminal?`${className} · ${processInfo.name}`:automation?.detail||className,strategy:terminal?'后台终端输入':background?'后台文本输入':automation?.sessionBound?'固定页签聚焦输入':automation?'具体控件聚焦输入':'所选区域聚焦输入',verified:false};
   }
-  function unicode(char,key=0){const units=char?Array.from({length:char.length},(_,i)=>char.charCodeAt(i)):[null];for(const unit of units){const bytes=Buffer.alloc(80);for(let i=0;i<2;i++){const offset=i*40;bytes.writeUInt32LE(1,offset);bytes.writeUInt16LE(unit===null?key:0,offset+8);bytes.writeUInt16LE(unit===null?0:unit,offset+10);bytes.writeUInt32LE((unit===null?0:4)+(i===1?2:0),offset+12);}const sent=api.input(2,bytes,40);if(sent!==2)throw new Error('投递未完成，可能存在权限限制；已停止且不会自动重试');}}
+  function keyPair(scan,flags){
+    const bytes=Buffer.alloc(80);
+    for(let i=0;i<2;i++){
+      const offset=i*40;
+      bytes.writeUInt32LE(1,offset);
+      bytes.writeUInt16LE(scan,offset+10);
+      bytes.writeUInt32LE(flags|(i===1?2:0),offset+12);
+    }
+    if(api.input(2,bytes,40)!==2)throw new Error('投递未完成，可能存在权限限制；已停止且不会自动重试');
+  }
   function modifiers(){return [16,17,18,91,92].some(key=>(api.key(key)&0x8000)!==0);}
-  async function send(id,char,key=0){
+  async function send(id,char){
     const t=validate(id),epoch=t.epoch;
     if(t.background){for(const unit of Array.from({length:char?.length||1},(_,i)=>char?char.charCodeAt(i):13)){const result=[0];if(!api.post(t.element,0x0102,unit,1,0x0002|0x0020,300,result)){const error=api.error();throw new Error(error===5?'后台投递被目标权限阻止，请以与目标相同的权限运行；已停止且不会重试':`后台投递失败（系统错误 ${error}），已停止且不会重试`);}}}
-    else{if(t.automation)await worker.call('verify',{targetId:t.automation.targetId});if(!t.automation||t.automation.requiresNativeFocus)checkNativeFocus(t);if(t.epoch!==epoch)throw new Error('发送已取消');validate(id);if(pointer(api.foreground())!==pointer(t.window))throw new Error('目标窗口已失去焦点，已停止投递');if(modifiers())throw new Error('检测到修饰键按下，已停止投递');unicode(char,key);}
+    else{
+      if(t.automation)await worker.call('verify',{targetId:t.automation.targetId});
+      if(t.epoch!==epoch)throw new Error('发送已取消');
+      validate(id);
+      if(!t.automation||t.automation.requiresNativeFocus)checkNativeFocus(t);
+      if(!same(api.foreground(),t.window))throw new Error('目标窗口已失去焦点，已停止投递');
+      if(modifiers())throw new Error('检测到修饰键按下，已停止投递');
+      if(char){for(let i=0;i<char.length;i++)keyPair(char.charCodeAt(i),4);}
+      else{
+        // Terminals can filter a virtual-key event with a zero scan code.
+        // Map VK_RETURN to the main Enter key (MAPVK_VK_TO_VSC).
+        const scan=api.mapKey(0x0d,0,api.layout(t.focusThread||t.thread));
+        if(!scan)throw new Error('无法识别目标键盘的回车键，已停止投递');
+        keyPair(scan,8);
+      }
+    }
   }
   return {
     retain(id){const t=validate(id);t.refs=(t.refs||0)+1;},release(id){const t=targets.get(id);if(t&&--t.refs<=0)drop(id);},
@@ -174,11 +227,25 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     hasTarget:id=>targets.has(id),setExcludedPids:pids=>{excluded=new Set([process.pid,...pids]);},permission:()=>true,mouseDown:()=>(api.key(1)&0x8000)!==0,escapeDown:()=>(api.key(27)&0x8000)!==0,pick,pointerHit,
     async prepare(id){
       const t=validate(id);if(t.background)return {background:true};const previous=api.foreground(),epoch=t.epoch;
-      try{const deadline=Date.now()+2000;while(modifiers()){if(t.epoch!==epoch||Date.now()>deadline)throw new Error('请先松开修饰键，再重新发送');await sleep(20);}if(t.epoch!==epoch)throw new Error('发送已取消');await activate(t,epoch);if(t.automation){await worker.call('focus',{targetId:t.automation.targetId});await sleep(70);}if(!t.automation||t.automation.requiresNativeFocus)await focusNative(t,epoch);if(t.automation)await worker.call('verify',{targetId:t.automation.targetId});
-        if(t.epoch!==epoch||pointer(api.foreground())!==pointer(t.window))throw new Error('无法聚焦指定输入区，未发送任何内容');return {previous};
+      try{
+        const deadline=Date.now()+2000;
+        while(modifiers()){if(t.epoch!==epoch||Date.now()>deadline)throw new Error('请先松开修饰键，再重新发送');await sleep(20);}
+        if(t.epoch!==epoch)throw new Error('发送已取消');
+        await activate(t,epoch);validate(id);
+        if(t.automation){
+          await worker.call('focus',{targetId:t.automation.targetId});await sleep(70);
+          await worker.call('verify',{targetId:t.automation.targetId});
+        }
+        if(!t.automation||t.automation.requiresNativeFocus){
+          await focusNative(t,epoch);
+          if(t.automation)await worker.call('verify',{targetId:t.automation.targetId});
+        }
+        if(t.epoch!==epoch||!same(api.foreground(),t.window))throw new Error('无法聚焦指定输入区，未发送任何内容');
+        validate(id);
+        return {previous};
       }catch(error){if(api.valid(previous)&&pointer(api.foreground())===pointer(t.window))api.activate(previous);throw error;}
     },
-    character(id,char){return send(id,char);},enter(id){return send(id,null,13);},
+    character(id,char){return send(id,char);},enter(id){return send(id,null);},
     finish(id,context){const t=targets.get(id);if(t){t.epoch++;t.inputFocus=null;}if(t&&context?.previous&&api.valid(context.previous)&&pointer(api.foreground())===pointer(t.window))api.activate(context.previous);},dispose(){worker.dispose();targets.clear();},
   };
 }

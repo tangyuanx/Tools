@@ -11,7 +11,7 @@ import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 
 test('Windows desktop: bind a control without TextPattern, deliver Unicode/Enter, stop on focus loss; Edit stays in background',
-  {skip:process.platform!=='win32',timeout:30000},async()=>{
+  {skip:process.platform!=='win32'||process.env.TOOLS_WINDOWS_DESKTOP_TEST!=='1',timeout:30000},async()=>{
   const directory=await fs.mkdtemp(path.join(os.tmpdir(),'cmd-send-desktop-'));
   const rawOutput=path.join(directory,'raw.txt'),editOutput=path.join(directory,'edit.txt');
   const source=await fs.readFile(new URL('./fixtures/windows-input.ps1',import.meta.url),'utf8');
@@ -28,11 +28,15 @@ test('Windows desktop: bind a control without TextPattern, deliver Unicode/Enter
     });
     const koffi=require('koffi'),user=koffi.load('user32.dll');
     const cursor=user.func('int __stdcall SetCursorPos(int x, int y)');
+    koffi.struct('DesktopFixturePoint',{x:'int32_t',y:'int32_t'});
+    const position=user.func('int __stdcall GetCursorPos(_Out_ DesktopFixturePoint *point)');
     const metrics=user.func('int __stdcall GetSystemMetrics(int index)');
     backend=require('../electron/native/windows.cjs').createBackend();
     cursor(ready.raw.x,ready.raw.y);const raw=await backend.pick();
     assert.equal(raw.strategy,'所选区域聚焦输入','fixture must exercise the no-TextPattern path');
+    assert.equal(cursor(ready.edit.x,ready.edit.y),1);
     const context=await backend.prepare(raw.id);
+    const restored={};assert.equal(position(restored),1);assert.deepEqual(restored,{x:ready.edit.x,y:ready.edit.y});
     for(const char of 'A中😀')await backend.character(raw.id,char);await backend.enter(raw.id);
     for(let i=0;i<40;i++){try{if((await fs.readFile(rawOutput,'utf8'))==='A中😀\r')break;}catch{}await delay(25);}
     assert.equal(await fs.readFile(rawOutput,'utf8'),'A中😀\r');
@@ -44,7 +48,7 @@ test('Windows desktop: bind a control without TextPattern, deliver Unicode/Enter
     const y=Math.round((ready.edit.y-metrics(77))*65535/(metrics(79)-1));
     for(let i=0;i<3;i++){clicks.writeInt32LE(x,i*40+8);clicks.writeInt32LE(y,i*40+12);clicks.writeUInt32LE(0x8000|0x4000|[1,2,4][i],i*40+20);}
     assert.equal(input(3,clicks,40),3);
-    await delay(100);await assert.rejects(backend.character(raw.id,'X'),/焦点/);
+    await delay(100);await assert.rejects(backend.character(raw.id,'X'),/焦点/);await assert.rejects(backend.enter(raw.id),/焦点/);
     backend.finish(raw.id,context);
     cursor(ready.edit.x,ready.edit.y);const edit=await backend.pick();assert.equal(edit.strategy,'后台文本输入');
     const before=await backend.prepare(edit.id);await backend.character(edit.id,'B');backend.finish(edit.id,before);

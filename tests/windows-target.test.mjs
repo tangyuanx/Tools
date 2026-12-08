@@ -1,31 +1,45 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {once} from 'node:events';
 const require=createRequire(import.meta.url);
 const {createBackend}=require('../electron/native/windows.cjs');
+const {SendQueue}=require('../electron/queue.cjs');
 
-function setup({className='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null}={}){
-  const state={foreground:99,cursor:{x:140,y:260},focus:10,alive:true,enabled:true,readonly:false,covered:false,clicks:0,keys:[],shortInput:false,calls:[],verify:null,onFocus:null,activate:true,failClick:false,messages:[],postSuccess:true,visible:true,parent:1,hostPid,hostReplaced:false,element:10,elementTitle:'会话一',hostTitle:'终端窗口'};
+function setup({className='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{}}={}){
+  const state={foreground:99,cursor:{x:-500,y:260},origin:{x:-540,y:200},focus:10,alive:true,enabled:true,readonly:false,covered:false,clicks:0,warps:0,mouse:[],keys:[],keyboard:[],shortInput:false,calls:[],verify:null,onFocus:null,activate:true,failClick:false,partialClick:null,messages:[],postSuccess:true,visible:true,parent:1,hostPid,hostReplaced:false,element:10,elementTitle:'会话一',hostTitle:'终端窗口'};
+  const metrics={76:-1920,77:-200,78:3840,79:1280};
   const functions={
-    GetCursorPos:p=>{Object.assign(p,state.cursor);return 1;},SetCursorPos:(x,y)=>{state.cursor={x,y};return 1;},
+    GetCursorPos:p=>{Object.assign(p,state.cursor);return 1;},SetCursorPos:(x,y)=>{state.warps++;state.cursor={x,y};return 1;},
     WindowFromPoint:()=>state.covered?88:state.element,GetAncestor:()=>state.parent,GetWindowThreadProcessId:(hwnd,pid)=>{pid[0]=hwnd===99?999:hwnd===1?state.hostPid:123;return hwnd===1&&hostPid!==123?8:7;},
     IsWindow:h=>h&&state.alive?1:0,IsWindowEnabled:()=>+state.enabled,IsWindowVisible:()=>+state.visible,
-    GetClassNameW:(h,b)=>{const text=h===10||h===20?className:'CustomTerminal';b.write(text,'utf16le');return text.length;},
+    GetClassNameW:(h,b)=>{const text=h===state.element||h===10||h===20?className:'CustomTerminal';b.write(text,'utf16le');return text.length;},
     GetWindowTextW:(h,b)=>{const value=h===1?state.hostTitle:state.elementTitle;b.write(value,'utf16le');return value.length;},GetWindowLongPtrW:()=>state.readonly?0x800:0,
     GetParent:()=>1,GetWindowRect:(_h,r)=>{Object.assign(r,{left:100,top:200,right:500,bottom:500});return 1;},ChildWindowFromPointEx:h=>h,EnumChildWindows:()=>1,
     GetGUIThreadInfo:(_thread,info)=>{info.focus=state.focus;return 1;},
     GetForegroundWindow:()=>state.foreground,SetForegroundWindow:h=>{if(state.activate)state.foreground=h;return +state.activate;},
     SetFocus:()=>10,AttachThreadInput:()=>1,IsChild:(parent,child)=>+(parent===1&&child===10),ShowWindow:()=>1,IsIconic:()=>0,
-    ScreenToClient:(_h,p)=>{p.x-=100;p.y-=200;return 1;},ClientToScreen:(_h,p)=>{p.x+=100;p.y+=200;return 1;},
-    GetClientRect:(_h,r)=>{Object.assign(r,{left:0,top:0,right:400,bottom:300});return 1;},GetAsyncKeyState:()=>0,GetSystemMetrics:index=>({76:0,77:0,78:1920,79:1080})[index],
+    ScreenToClient:(_h,p)=>{p.x-=state.origin.x;p.y-=state.origin.y;return 1;},ClientToScreen:(_h,p)=>{p.x+=state.origin.x;p.y+=state.origin.y;return 1;},
+    GetClientRect:(_h,r)=>{Object.assign(r,{left:0,top:0,right:400,bottom:300});return 1;},GetAsyncKeyState:()=>0,GetSystemMetrics:index=>metrics[index],
+    GetKeyboardLayout:()=>1,MapVirtualKeyExW:(vk,mode,layout)=>{assert.deepEqual([vk,mode,layout],[13,0,1]);return 0x1c;},
     SendMessageTimeoutW:(h,msg,wp)=>{state.messages.push({h,msg,wp});return +state.postSuccess;},
     SendInput:(n,b)=>{
       if(b.readUInt32LE(0)===0){
-        assert.equal(n,3);assert.equal(b.length,120);
-        for(let i=0;i<3;i++){assert.equal(b.readUInt32LE(i*40+20),0x8000|0x4000|[1,2,4][i]);assert.equal(b.readUInt32LE(i*40+24),0,'MOUSEINPUT time must not contain flags');}
-        state.clicks++;if(state.failClick)return 0;state.focus=10;
+        if(state.failClick)return 0;
+        const sent=state.partialClick??n;state.partialClick=null;
+        for(let i=0;i<sent;i++){
+          const offset=i*40,flags=b.readUInt32LE(offset+20);
+          if(flags&1)state.cursor={x:metrics[76]+Math.floor(b.readInt32LE(offset+8)*metrics[78]/65536),y:metrics[77]+Math.floor(b.readInt32LE(offset+12)*metrics[79]/65536)};
+          if(flags&2){state.clicks++;state.focus=state.element;}
+          assert.equal(b.readUInt32LE(offset+24),0,'MOUSEINPUT time must not contain flags');
+          state.mouse.push({flags,point:{...state.cursor}});
+        }
+        return sent;
       }
-      else{state.keys.push(b.readUInt16LE(10)||b.readUInt16LE(8));if(state.shortInput)return 1;}
+      const vk=b.readUInt16LE(8),scan=b.readUInt16LE(10),flags=b.readUInt32LE(12);
+      assert.equal(n,2);assert.deepEqual([b.readUInt16LE(48),b.readUInt16LE(50),b.readUInt32LE(52)],[vk,scan,flags|2]);
+      state.keyboard.push({vk,scan,flags});state.keys.push(flags===8&&scan===0x1c?13:scan||vk);
+      if(state.shortInput)return 1;
       return n;
     },
     OpenProcess:(_a,_i,pid)=>pid,GetProcessTimes:(h,created)=>{created[0]=h===hostPid&&state.hostReplaced?43n:42n;return 1;},
@@ -36,16 +50,18 @@ function setup({className='CustomTerminal',automation=null,pickError=null,proces
     const name=signature.match(/__stdcall (\w+)\(/)[1];assert.ok(functions[name],name);return functions[name];
   }})};
   const worker={async call(method){state.calls.push(method);if(method==='pick'){if(pickError)throw pickError;return automation||{supported:false};}if(method==='focus'&&state.onFocus)return state.onFocus();if(method==='verify'&&state.verify)return state.verify();return true;},dispose(){}};
-  const backend=createBackend({koffi,worker,sleep:async()=>{},sessionAddress});
+  const backend=createBackend({koffi,worker,sleep,sessionAddress});
   return {state,backend};
 }
 
 test('terminal without UIA text patterns binds the selected HWND and client position',async()=>{
-  const {backend,state}=setup();const t=await backend.pick();assert.equal(t.strategy,'所选区域聚焦输入');
+  const {backend,state}=setup();const t=await backend.pick();assert.equal(t.strategy,'所选区域聚焦输入');state.cursor={x:1919,y:-200};
   assert.deepEqual(state.calls,['pick']);const context=await backend.prepare(t.id);
-  assert.equal(state.clicks,1);assert.deepEqual(state.cursor,{x:140,y:260});
+  assert.equal(state.clicks,1);assert.equal(state.warps,0);assert.deepEqual(state.cursor,{x:1919,y:-200});
+  assert.deepEqual(state.mouse.map(({flags,point})=>[flags,point.x,point.y]),[[0xc001,-500,260],[2,-500,260],[4,-500,260],[0xc001,1919,-200]]);
   await backend.character(t.id,'中');await backend.character(t.id,'😀');await backend.enter(t.id);
-  assert.deepEqual(state.keys,[0x4e2d,0xd83d,0xde00,13]);backend.finish(t.id,context);assert.equal(state.foreground,99);
+  assert.deepEqual(state.keyboard,[{vk:0,scan:0x4e2d,flags:4},{vk:0,scan:0xd83d,flags:4},{vk:0,scan:0xde00,flags:4},{vk:0,scan:0x1c,flags:8}]);
+  backend.finish(t.id,context);assert.equal(state.foreground,99);
 });
 test('UIA provider failure uses native fallback, explicit non-input/readonly rejection is preserved',async()=>{
   const fallback=setup({pickError:new Error('provider unavailable')});assert.equal((await fallback.backend.pick()).strategy,'所选区域聚焦输入');
@@ -68,6 +84,34 @@ test('foreground activation and native click failures do not send text',async()=
   for(const flag of ['activate','failClick']){const {backend,state}=setup();const t=await backend.pick();state[flag]=flag==='failClick';
     await assert.rejects(backend.prepare(t.id),/无法/);assert.equal(state.keys.length,0);}
 });
+test('a short click insertion releases the button and restores the pointer before failing',async()=>{
+  const {backend,state}=setup();const t=await backend.pick();state.cursor={x:0,y:0};state.partialClick=2;
+  await assert.rejects(backend.prepare(t.id),/无法聚焦/);
+  assert.deepEqual(state.mouse.map(m=>m.flags),[0xc001,2,4,0xc001]);
+  assert.deepEqual(state.cursor,{x:0,y:0});assert.deepEqual(state.keyboard,[]);
+});
+test('the fallback click hits an exact pixel next to the negative virtual desktop edges',async()=>{
+  const {backend,state}=setup();state.origin={x:-1920,y:-200};state.cursor={x:-1919,y:-199};
+  const t=await backend.pick();state.cursor={x:1919,y:1079};const context=await backend.prepare(t.id);
+  assert.deepEqual(state.mouse.find(m=>m.flags===2).point,{x:-1919,y:-199});
+  assert.deepEqual(state.cursor,{x:1919,y:1079});backend.finish(t.id,context);
+});
+test('cancel during click settling preserves subsequent user movement even back to the clicked pixel',async()=>{
+  let settling;
+  const {backend,state}=setup({sleep:async()=>{if(settling)settling();}});
+  const t=await backend.pick();state.cursor={x:0,y:0};
+  let pending;const clicked=new Promise(resolve=>{settling=()=>{if(state.clicks)resolve();};pending=backend.prepare(t.id);});
+  await clicked;
+  assert.deepEqual(state.cursor,{x:0,y:0});
+  state.cursor={x:-500,y:260};backend.finish(t.id);
+  await assert.rejects(pending,/取消/);assert.deepEqual(state.cursor,{x:-500,y:260});
+});
+test('a focused classic console uses its exact HWND without a click',async()=>{
+  const {backend,state}=setup({className:'ConsoleWindowClass',processName:'conhost'});
+  state.element=state.focus=1;
+  const t=await backend.pick();const context=await backend.prepare(t.id);await backend.enter(t.id);
+  assert.deepEqual(state.mouse,[]);assert.deepEqual(state.keys,[13]);backend.finish(t.id,context);
+});
 test('focus changes or target closure stop native fallback before the next character',async()=>{
   const {backend,state}=setup();const t=await backend.pick();await backend.prepare(t.id);await backend.character(t.id,'A');
   state.focus=88;await assert.rejects(backend.character(t.id,'B'),/焦点/);assert.deepEqual(state.keys,[65]);
@@ -78,6 +122,28 @@ test('UIA character and Enter calls return promises and propagate verification f
   let complete;state.verify=()=>new Promise(resolve=>complete=resolve);const pending=backend.character(t.id,'A');assert.equal(typeof pending.then,'function');
   assert.deepEqual(state.keys,[]);complete(true);await pending;assert.deepEqual(state.keys,[65]);
   state.verify=async()=>{throw new Error('焦点已改变');};await assert.rejects(backend.enter(t.id),/焦点/);assert.deepEqual(state.keys,[65]);
+});
+test('Windows Terminal UIA sends a main Enter key with a scan code, without moving the pointer',async()=>{
+  const {backend,state}=setup({processName:'WindowsTerminal',automation:{targetId:'terminal',sessionBound:true}});
+  const t=await backend.pick();const context=await backend.prepare(t.id);
+  await backend.character(t.id,'中');await backend.enter(t.id);backend.finish(t.id,context);
+  assert.deepEqual(state.keyboard,[{vk:0,scan:0x4e2d,flags:4},{vk:0,scan:0x1c,flags:8}]);
+  assert.deepEqual(state.mouse,[]);assert.equal(state.warps,0);
+});
+test('the queue sends one scanned Enter after each complete line only when enabled',async()=>{
+  const {backend,state}=setup({processName:'WindowsTerminal',automation:{targetId:'terminal',sessionBound:true}});
+  const target=await backend.pick(),queue=new SendQueue(backend);
+  for(const enter of [false,true]){
+    state.keys.length=0;
+    const finished=once(queue,'state');
+    queue.start({commands:['中😀'],targetId:target.id,enter});await finished;
+    for(let result;;){
+      [result]=await once(queue,'state');
+      if(result.type==='progress')continue;
+      assert.equal(result.type,'completed');break;
+    }
+    assert.deepEqual(state.keys,enter?[0x4e2d,0xd83d,0xde00,13]:[0x4e2d,0xd83d,0xde00]);
+  }
 });
 test('stop while UIA verification is pending cancels delivery without a late character',async()=>{
   const {backend,state}=setup({automation:{targetId:'uia'}});const t=await backend.pick();const context=await backend.prepare(t.id);
@@ -128,7 +194,8 @@ test('multi-tab shared input restores the bound session and verifies it before e
   const {backend,state}=setup({processName:'WindowsTerminal',automation:{targetId:'tab-one',sessionBound:true,sessionName:'会话一',requiresNativeFocus:true}});
   const t=await backend.pick();state.calls=[];let selected='two';state.onFocus=()=>{selected='one';return true;};state.verify=()=>{if(selected!=='one')throw new Error('会话已切换');return true;};
   await backend.prepare(t.id);assert.equal(selected,'one');assert.equal(state.clicks,1);await backend.character(t.id,'A');
-  selected='two';await assert.rejects(backend.character(t.id,'B'),/会话已切换/);assert.deepEqual(state.keys,[65]);assert.equal(t.sessionName,'会话一');
+  selected='two';await assert.rejects(backend.enter(t.id),/会话已切换/);assert.deepEqual(state.keys,[65]);assert.equal(t.sessionName,'会话一');
+  state.onFocus=()=>true;await assert.rejects(backend.prepare(t.id),/会话已切换/);assert.equal(state.clicks,1);
 });
 test('shared terminal without stable tab identity refuses binding rather than sending to the active session',async()=>{
   for(const processName of ['WindowsTerminal','Xshell','SecureCRT','MobaXterm_Personal_26.5']){

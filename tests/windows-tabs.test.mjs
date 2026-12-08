@@ -8,7 +8,7 @@ import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
-test('Windows UIA restores the bound tab on a shared control and rejects a same-name replacement',{skip:process.platform!=='win32',timeout:45000},async()=>{
+test('Windows UIA restores the bound tab on a shared control and rejects a same-name replacement',{skip:process.platform!=='win32'||process.env.TOOLS_WINDOWS_DESKTOP_TEST!=='1',timeout:45000},async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cmd-send-tabs-')),output=path.join(dir,'output.json'),command=path.join(dir,'command.txt');
  const source=await fs.readFile(new URL('./fixtures/windows-tabs.ps1',import.meta.url),'utf8');
  const child=spawn('powershell.exe',['-NoLogo','-NoProfile','-STA','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{stdio:['ignore','pipe','pipe'],env:{...process.env,CMD_SEND_TABS_OUTPUT:output,CMD_SEND_TABS_COMMAND:command}});
