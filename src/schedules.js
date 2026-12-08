@@ -178,6 +178,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     for(const button of buttons('scheduleMode'))button.setAttribute('aria-pressed',String(button.dataset.mode===value));
     $('schedulePresets').replaceChildren(...presets[value].map(([label,ms,unit])=>{
       const button=document.createElement('button');button.type='button';button.textContent=label;
+      if(!once)button.dataset.period=String(ms);
       button.addEventListener('click',()=>{
         if(once)setDate(new Date(Date.now()+ms));
         else{$('schedulePeriod').value=String(ms/unit);setUnit(unit);}
@@ -185,12 +186,21 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
       });
       return button;
     }));
+    syncCountdownPreset();
   }
+  function syncCountdownPreset(){
+    const period=Number($('schedulePeriod').value)*timingUnit;
+    for(const button of $('schedulePresets').querySelectorAll('[data-period]')){
+      button.setAttribute('aria-pressed',String(Number(button.dataset.period)===period));
+    }
+  }
+  $('schedulePeriod').addEventListener('input',syncCountdownPreset);
   function setUnit(unit){
     timingUnit=unit;
     for(const button of buttons('scheduleUnit'))button.setAttribute('aria-pressed',String(Number(button.dataset.unit)===unit));
     $('schedulePeriod').max=String(86400000/unit);
     $('schedulePeriod').min=String(1000/unit);
+    syncCountdownPreset();
   }
   for(const button of buttons('scheduleMode'))button.addEventListener('click',()=>{setMode(button.dataset.mode);error();});
   for(const button of buttons('scheduleUnit'))button.addEventListener('click',()=>{setUnit(Number(button.dataset.unit));error();});
@@ -259,9 +269,13 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
       next.dataset.nextAt=String(j.nextAt);next.textContent=remaining(j.nextAt);next.title=time(j.nextAt);
     }
     state.append(next);
-    const info=document.createElement('span');info.className='schedule-job-target';
-    info.textContent=j.target?targetLabel(j.target):j.targetLabel||'未绑定';info.title=info.textContent;
-    editButton.append(title,info);
+    editButton.append(title);
+    const targetName=j.target?targetLabel(j.target):j.targetLabel;
+    if(targetName){
+      const info=document.createElement('span');info.className='schedule-job-target';
+      info.textContent=info.title=targetName;
+      editButton.append(info);
+    }
     row.append(handle,toggle,editButton,state);
     if(j.error){const failure=document.createElement('p');failure.className='schedule-error';failure.textContent=j.error;row.append(failure);}parent.append(row);
   }
@@ -332,7 +346,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     groupOptions();$('scheduleGroup').value=job?.groupId||'';
     $('scheduleName').value=job?.name||`定时任务 ${jobs.length+1}`;commandsField.value=commands.join('\n');updateCommandCount();
     setMode(job?.mode==='once'?'once':'countdown');const period=job?.periodMs||5000,unit=period%3600000===0?3600000:period%60000===0?60000:1000;
-    setUnit(unit);$('schedulePeriod').value=String(period/unit);setDate(new Date(job?.at||Date.now()+60000));
+    $('schedulePeriod').value=String(period/unit);setUnit(unit);setDate(new Date(job?.at||Date.now()+60000));
     $('scheduleEnter').checked=job?.enter??s.enter;$('scheduleCommandInterval').value=job?.commandInterval??s.interval;$('scheduleCharacterInterval').value=job?.characterInterval??s.characterInterval;
     $('scheduleOptions').open=false;
     closeFilePicker();$('scheduleForm').scrollTop=0;error();renderTarget();render();
@@ -356,6 +370,14 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
   }
   function cancelPick(){if(!picking)return;void desktop.cancelPick().catch(e=>error(e.message));}
   const drag=bindTargetDrag($('scheduleTarget'),{canStart:()=>!busy&&!picking&&canPick(),onDrag:pick,onCancel:cancelPick,onClick:()=>error('按住目标按钮，拖到目标输入区后释放。')});
+  dialog.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing)return;
+    const menu=dialog.querySelector('.schedule-group-menu:popover-open');
+    if(!menu)return;
+    event.preventDefault();
+    menu.hidePopover();
+    menu.previousElementSibling.focus();
+  });
   dialog.addEventListener('cancel',event=>{
     if(dragId){event.preventDefault();endDrag();}
     else if(picking){event.preventDefault();if(!drag.cancel())cancelPick();}

@@ -231,9 +231,10 @@ app.whenReady().then(async()=>{
   handle('desktop:pin',async()=>{
     const pinned=!win.isAlwaysOnTop();
     win.setAlwaysOnTop(pinned);
-    emit('desktop:window-state',windowState());
+    const state=windowState();
+    emit('desktop:window-state',state);
     await saveWindow();
-    return pinned;
+    return state.pinned;
   });
   handle('desktop:accessibility',async()=>{
     if(process.platform==='darwin')await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');

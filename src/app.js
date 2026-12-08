@@ -5,8 +5,9 @@ import {initSchedules} from './schedules.js';
 import {initUpdates} from './updates.js';
 import {initSuite} from './suite.js';
 const $=id=>document.getElementById(id);
-const iconPaths={menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',moon:'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',grid:'<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>',preferences:'<path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/>',commandTool:'<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5M13 14.5h3.5"/>',logTool:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',minimize:'<path d="M5 12h14"/>',maximize:'<rect x="5" y="5" width="14" height="14" rx="1"/>',restore:'<path d="M9 5V3h12v12h-2"/><rect x="3" y="9" width="12" height="12" rx="1"/>',repeat:'<path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/>',terminal:'<path d="m5 6 5 6-5 6m8 0h6"/>',crosshair:'<circle cx="12" cy="12" r="6"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8m-8 4h6"/>',chevron:'<path d="m7 10 5 5 5-5"/>',pin:'<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4m.1 3h.01"/>',hash:'<path d="M5 9h14M4 15h14M11 3 7 21M17 3l-4 18"/>',send:'<path d="m22 2-7 20-4-9-9-4 20-7zM11 13 22 2"/>',sliders:'<path d="M4 21v-7m0-4V3m8 18V11m0-4V3m8 18v-5m0-4V3M1 14h6m2-7h6m2 9h6"/>',plus:'<path d="M12 5v14M5 12h14"/>',folderPlus:'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v7m-3.5-3.5h7"/>',trash:'<path d="M4 6h16m-9-3h2m-7 3 1 14h10l1-14M10 10v6m4-6v6"/>',arrowUpRight:'<path d="M6 18 18 6M8 6h10v10"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',pause:'<path d="M8 5v14M16 5v14"/>',play:'<path d="m7 4 13 8-13 8z"/>',stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',up:'<path d="m6 14 6-6 6 6"/>',down:'<path d="m6 10 6 6 6-6"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 9h18"/>',check:'<path d="m5 12 4 4L19 6"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',window:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01m3 0h.01"/>'};
+const iconPaths={menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',moon:'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>',grid:'<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>',preferences:'<path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/>',commandTool:'<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7.5 9.5 3 2.5-3 2.5M13 14.5h3.5"/>',logTool:'<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',minimize:'<path d="M5 12h14"/>',maximize:'<rect x="5" y="5" width="14" height="14" rx="1"/>',restore:'<path d="M9 5V3h12v12h-2"/><rect x="3" y="9" width="12" height="12" rx="1"/>',repeat:'<path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/>',terminal:'<path d="m5 6 5 6-5 6m8 0h6"/>',crosshair:'<circle cx="12" cy="12" r="6"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8m-8 4h6"/>',chevron:'<path d="m7 10 5 5 5-5"/>',pin:'<path class="pin-head" d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v7"/>',help:'<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4m.1 3h.01"/>',hash:'<path d="M5 9h14M4 15h14M11 3 7 21M17 3l-4 18"/>',send:'<path d="m22 2-7 20-4-9-9-4 20-7zM11 13 22 2"/>',sliders:'<path d="M4 21v-7m0-4V3m8 18V11m0-4V3m8 18v-5m0-4V3M1 14h6m2-7h6m2 9h6"/>',plus:'<path d="M12 5v14M5 12h14"/>',folderPlus:'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v7m-3.5-3.5h7"/>',trash:'<path d="M4 6h16m-9-3h2m-7 3 1 14h10l1-14M10 10v6m4-6v6"/>',arrowUpRight:'<path d="M6 18 18 6M8 6h10v10"/>',clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',pause:'<path d="M8 5v14M16 5v14"/>',play:'<path d="m7 4 13 8-13 8z"/>',stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',up:'<path d="m6 14 6-6 6 6"/>',down:'<path d="m6 10 6 6 6-6"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',folder:'<path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 9h18"/>',check:'<path d="m5 12 4 4L19 6"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',window:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01m3 0h.01"/>'};
 Object.assign(iconPaths, {
+  backspace: '<path d="M9 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-7-7zM12 9l6 6m0-6-6 6"/>',
   timestampTool: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   radixTool: '<path d="M4 7h4v10H4zM13 7h2v10M18 7h2v10M11 12h10"/>',
   checksumTool: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/>',
@@ -39,7 +40,7 @@ function toast(message){$('toast').textContent=message;$('toast').hidden=false;c
 function status(message){
   const text=$('statusText');
   $('commandStatus').hidden=['就绪','待选择目标','未打开文件'].includes(message);
-  if(text.textContent!==message)text.textContent=message;
+  if(text.textContent!==message)text.textContent=text.title=message;
 }
 
 function renderTarget(){
@@ -246,13 +247,24 @@ function loadBuffer(){
   if(!$('findBar').hidden)refreshFind();
 }
 
+const sendTitles={
+  sendButton:'发送当前行或所选内容 (Ctrl+Enter)',
+  repeatButton:'按设置的轮数或循环重复发送',
+};
+function sendUnavailable(){
+  if(picking)return '请先完成目标绑定';
+  if(!target&&!active())return '请先绑定目标并打开 TXT 文件';
+  if(!target)return '请先绑定发送目标';
+  if(!active())return '请先打开 TXT 文件';
+  return '';
+}
 function renderControls(){
   const locked=Boolean(run),hasFile=Boolean(active());
   $('targetAnchor').classList.toggle('locked',locked);
   $('targetButton').disabled=locked;
   $('targetEdit').disabled=locked||picking;
   $('fileButton').disabled=locked;
-  $('settingsButton').disabled=locked;
+  $('settingsButton').disabled=$('railSettingsButton').disabled=locked;
   $('findToggle').disabled=locked||!hasFile;
   $('saveButton').disabled=locked||!hasFile;
   $('editor').readOnly=locked||!hasFile;
@@ -260,8 +272,15 @@ function renderControls(){
   $('runControls').hidden=!locked;
   $('sendProgress').hidden=!locked;
   $('sendProgress').classList.toggle('is-paused',Boolean(run?.paused));
-  $('sendButton').disabled=locked||picking||!target||!hasFile;
-  $('repeatButton').disabled=$('sendButton').disabled;
+  const reason=sendUnavailable();
+  $('sendUnavailable').textContent=reason;
+  for(const [id,title] of Object.entries(sendTitles)){
+    const button=$(id);
+    button.setAttribute('aria-disabled',String(Boolean(reason)));
+    if(reason)button.setAttribute('aria-describedby','sendUnavailable');
+    else button.removeAttribute('aria-describedby');
+    button.title=reason||title;
+  }
   $('repeatLabel').textContent=settings.repeat==='loop'?'循环':'重复';
   $('pauseLabel').textContent=run?.paused?'继续':'暂停';
   $('pauseButton').disabled=locked&&!run.id;
@@ -414,8 +433,18 @@ $('discardClose').addEventListener('click',()=>confirmFileClose(false));
 $('saveClose').addEventListener('click',()=>confirmFileClose(true));
 function showDialog(id){hideMenu();$(id).showModal();}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>$(b.dataset.close).close()));
-$('helpButton').addEventListener('click',()=>showDialog(document.body.dataset.tool==='collector'?'logHelpDialog':'helpDialog'));
-$('pinButton').addEventListener('click',async()=>{try{const pinned=await desktop.togglePin();$('pinButton').classList.toggle('is-pinned',pinned);$('pinButton').setAttribute('aria-pressed',String(pinned));toast(pinned?'窗口已置顶':'已取消置顶');}catch(error){toast(error.message);}});
+const utilityHelpTitles={timestamp:'时间换算使用说明',radix:'进制与 ASCII 转换说明',checksum:'校验与编码使用说明'};
+$('helpButton').addEventListener('click',()=>{
+  const tool=document.body.dataset.tool;
+  if(!Object.hasOwn(utilityHelpTitles,tool)){
+    showDialog(tool==='collector'?'logHelpDialog':'helpDialog');
+    return;
+  }
+  $('utilityHelpTitle').textContent=utilityHelpTitles[tool];
+  $('utilityHelpBody').replaceChildren($(tool+'Help').content.cloneNode(true));
+  showDialog('utilityHelpDialog');
+});
+$('pinButton').addEventListener('click',async()=>{try{const pinned=await desktop.togglePin();toast(pinned?'窗口已置顶':'已取消置顶');}catch(error){toast(error.message);}});
 function showTarget(){
   $('targetNoteRow').hidden=!target;
   $('targetAlias').value=target?.alias||'';
@@ -466,6 +495,7 @@ async function cancelPicking(){
 }
 $('accessibilityButton').addEventListener('click',async()=>{try{await desktop.openAccessibility();}catch(error){toast(error.message);}});
 function showSettings(){
+  if(run)return;
   $('enterToggle').checked=settings.enter;
   $('characterIntervalInput').value=settings.characterInterval;
   $('intervalInput').value=settings.interval;
@@ -480,7 +510,7 @@ $('repeatSelect').addEventListener('change',()=>$('roundsRow').hidden=$('repeatS
 document.querySelectorAll('button[data-theme]').forEach(button=>
   button.addEventListener('click',()=>setTheme(button.dataset.theme)));
 $('settingsForm').addEventListener('submit',e=>{e.preventDefault();settings.enter=$('enterToggle').checked;settings.characterInterval=Math.max(0,Math.min(1000,Number($('characterIntervalInput').value)));settings.interval=Math.max(50,Math.min(600000,Number($('intervalInput').value)));settings.repeat=$('repeatSelect').value;settings.rounds=Math.max(1,Math.min(100000,Number($('roundsInput').value)));settings.prefixes=$('prefixInput').value.split(',').map(s=>s.trim()).filter(Boolean);try{localStorage.setItem('courier-settings',JSON.stringify(settings));}catch{}renderSyntax();renderScenes();renderControls();$('settingsDialog').close();toast('发送设置已更新');});
-async function startSending(repeating=false){if(run||picking||document.querySelector('dialog[open]')||composing)return;const f=active();if(!f)return;if(!target){toast('请先选择发送目标');return;}syncSelection();const plan=sendPlan(f.text,f.start,f.end,settings.prefixes,repeating?false:f.exhausted);if(!plan.commands.length){toast(plan.atEnd?'已到文件末尾；移动光标后可重新发送':'选区中没有有效命令');status(plan.atEnd?'已到文件末尾':'没有有效命令');return;}const repeat=repeating?settings.repeat:'once';
+async function startSending(repeating=false){if(run||picking||document.querySelector('dialog[open]')||composing)return;const reason=sendUnavailable();if(reason){toast(reason);return;}const f=active();syncSelection();const plan=sendPlan(f.text,f.start,f.end,settings.prefixes,repeating?false:f.exhausted);if(!plan.commands.length){toast(plan.atEnd?'已到文件末尾；移动光标后可重新发送':'选区中没有有效命令');status(plan.atEnd?'已到文件末尾':'没有有效命令');return;}const repeat=repeating?settings.repeat:'once';
  if(repeating)f.exhausted=false;
  const current={id:null,repeating,fileId:f.id,plan,paused:false,total:0,start:f.start,end:f.end};run=current;hideMenu();closeFind(false);status('正在准备发送');renderControls();
  try{const result=await desktop.start({commands:plan.commands.map(c=>c.text),targetId:target.id,interval:Math.round(settings.interval),characterInterval:Math.round(settings.characterInterval),rounds:repeat==='loop'?'loop':repeat==='count'?Math.round(settings.rounds):1,enter:settings.enter});if(run===current){current.id=result.id;renderControls();}}catch(error){if(run===current){run=null;renderControls();status('发送未开始');}toast(error.message);}
@@ -604,6 +634,7 @@ desktop.onClose(event=>{
   $('discardQuit').textContent=upgradingOnClose?(unsaved?'不保存并升级':'重启安装'):'不保存退出';
   $('saveQuit').textContent=upgradingOnClose?'保存并升级':'保存并退出';
   $('saveQuit').hidden=!unsaved;
+  $('discardQuit').className=upgradingOnClose&&!unsaved?'primary-button':'secondary-button';
   if(unsaved||work.length){
     const description=unsaved?`${unsaved} 个文件有未保存的修改。`:'';
     $('quitDescription').textContent=description+(upgradingOnClose
@@ -626,7 +657,17 @@ $('cancelQuit').addEventListener('click',cancelCloseRequest);
 quitDialog.addEventListener('cancel',event=>{event.preventDefault();void cancelCloseRequest();});
 $('discardQuit').addEventListener('click',()=>void finishClose());
 $('saveQuit').addEventListener('click',()=>void finishClose(true));
-function renderWindowState(state){const expanded=state.maximized||state.fullscreen;const button=$('maximizeWindow');button.innerHTML=icon(expanded?'restore':'maximize');button.title=expanded?'还原':'最大化';button.setAttribute('aria-label',expanded?'还原窗口':'最大化窗口');if(typeof state.pinned==='boolean'){$('pinButton').classList.toggle('is-pinned',state.pinned);$('pinButton').setAttribute('aria-pressed',String(state.pinned));}}
+function renderWindowState(state){
+  const expanded=state.maximized||state.fullscreen;
+  const maximize=$('maximizeWindow');
+  maximize.innerHTML=icon(expanded?'restore':'maximize');
+  maximize.title=expanded?'还原':'最大化';
+  maximize.setAttribute('aria-label',expanded?'还原窗口':'最大化窗口');
+  const pin=$('pinButton');
+  pin.setAttribute('aria-pressed',String(state.pinned));
+  pin.title=state.pinned?'取消窗口置顶':'窗口置顶';
+  pin.setAttribute('aria-label',pin.title);
+}
 $('minimizeWindow').addEventListener('click',()=>desktop.minimize().catch(error=>toast(error.message)));
 $('maximizeWindow').addEventListener('click',()=>desktop.toggleMaximize().catch(error=>toast(error.message)));
 $('closeWindow').addEventListener('click',()=>desktop.closeWindow().catch(error=>toast(error.message)));

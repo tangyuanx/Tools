@@ -136,6 +136,18 @@ try{
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('tools-suite-pinned'))),
     ['command','collector','timestamp','radix','checksum']);
   await drawer.click();
+  const railTip=radix.locator('.rail-tip');
+  await radix.hover();
+  await page.waitForFunction(el=>getComputedStyle(el).opacity==='1',await railTip.elementHandle());
+  await radix.click();
+  assert.equal(await railTip.evaluate(el=>getComputedStyle(el).opacity),'0');
+  await command.click();
+  await drawer.click();
+  await command.focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await command.evaluate(el=>el.matches(':focus-visible')&&parseFloat(getComputedStyle(el).outlineOffset)>0),true);
+  await drawer.click();
   const view=page.locator('#commandView');
   const header=view.locator('.sheet-header');
   const footer=view.locator('.sheet-footer');
@@ -157,13 +169,14 @@ try{
         button:el.id,viewport:innerWidth,theme:document.documentElement.dataset.theme,
         hitArea:rect(el),puck:[puck.offsetWidth,puck.offsetHeight],
         icon:[parseFloat(getComputedStyle(svg).width),parseFloat(getComputedStyle(svg).height)],
-        border:getComputedStyle(el).borderTopStyle,
+        border:['Top','Right','Bottom','Left'].map(side=>getComputedStyle(el.closest('#targetAnchor')||el)[`border${side}Style`]),
       };
     });
-    assert.equal(sizes.hitArea[1],36);
+    const height=sizes.button==='targetButton'?34:sizes.button==='scheduleTarget'&&sizes.viewport<=680?32:36;
+    assert.equal(sizes.hitArea[1],height);
     assert.deepEqual(sizes.puck,[26,26]);
     assert.deepEqual(sizes.icon,[15,15]);
-    assert.equal(sizes.border,unbound?'dashed':'solid');
+    assert.ok(sizes.border.every(style=>style===(unbound?'dashed':'solid')),JSON.stringify(sizes));
     if(unbound)assert.ok(sizes.hitArea[0]>=184,JSON.stringify(sizes));
     if(record)targetMeasurements.push(sizes);
   }
@@ -314,8 +327,16 @@ try{
   await schedules.getByRole('textbox',{name:'组名'}).fill('临时分组');
   await schedules.getByRole('button',{name:'保存组名'}).click();
   const tempGroup=schedules.getByRole('region',{name:'临时分组',exact:true});
-  await tempGroup.getByRole('button',{name:'临时分组：更多操作'}).click();
-  await tempGroup.getByRole('button',{name:'重命名分组 临时分组'}).click();
+  const groupMenuButton=tempGroup.getByRole('button',{name:'临时分组：更多操作'});
+  const renameGroup=tempGroup.getByRole('button',{name:'重命名分组 临时分组'});
+  await groupMenuButton.click();
+  await renameGroup.focus();
+  await page.keyboard.press('Escape');
+  await renameGroup.waitFor({state:'hidden'});
+  assert.equal(await schedules.isVisible(),true);
+  assert.equal(await groupMenuButton.evaluate(el=>el===document.activeElement),true);
+  await groupMenuButton.click();
+  await renameGroup.click();
   await schedules.getByRole('textbox',{name:'组名'}).fill('待删除分组');
   await schedules.getByRole('button',{name:'保存组名'}).click();
   const renamed=schedules.getByRole('region',{name:'待删除分组',exact:true});
@@ -467,6 +488,15 @@ try{
     await assertTarget(commandTarget,{unbound:true,record:true});
     await screenshot(`target-command-unbound-560-${theme}`);
   });
+  for(const id of ['repeatButton','sendButton']){
+    const button=page.locator('#'+id);
+    await button.focus();
+    assert.equal(await button.evaluate(el=>el===document.activeElement),true);
+    assert.equal(await button.getAttribute('aria-disabled'),'true');
+    assert.equal(await button.evaluate(el=>document.getElementById(el.getAttribute('aria-describedby')).textContent),'请先绑定发送目标');
+  }
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#runControls').isHidden(),true);
   const editTarget=target.getByRole('button',{name:'编辑目标备注或查看帮助'});
   const note=await editTarget.boundingBox();
   assert.deepEqual([note.width,note.height],[28,28]);
@@ -571,6 +601,13 @@ try{
   await progress.waitFor();
   assert.equal(await commandTarget.isDisabled(),true);
   assert.equal(await editTarget.isDisabled(),true);
+  assert.equal(await sendSettings.isDisabled(),true);
+  await collector.click();
+  const railSettings=page.locator('#railSettingsButton');
+  assert.equal(await railSettings.isDisabled(),true);
+  await railSettings.evaluate(button=>button.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+  assert.equal(await settingsDialog.isHidden(),true);
+  await command.click();
   assert.equal((await progress.boundingBox()).height,1.5);
   assert.equal(await send.isHidden(),true);
   const delivery=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteQueued);
@@ -661,14 +698,31 @@ try{
       assert.equal(scheduleLayout.width,Math.min(820,width-24));
       assert.equal(scheduleLayout.overflow,false,`Schedules overflow at ${width}px ${theme}`);
       if(width!==640)await screenshot(`schedules-${width}-${theme}`);
-      assert.ok(scheduleLayout.editorShare>=.60&&scheduleLayout.textareaShare>=.50,`Schedules editor layout at ${width}px ${theme}: ${JSON.stringify(scheduleLayout)}`);
+      assert.ok(scheduleLayout.editorShare>=.60&&scheduleLayout.textareaShare>=(width<=680?.45:.50),`Schedules editor layout at ${width}px ${theme}: ${JSON.stringify(scheduleLayout)}`);
       if(width===560){
         const scheduleTarget=schedules.locator('#scheduleTarget');
         await assertTarget(scheduleTarget,{unbound:true,record:true});
         const [hitArea,group]=await Promise.all([scheduleTarget.boundingBox(),schedules.locator('.schedule-group-field').boundingBox()]);
-        assert.equal(hitArea.y,group.y);
-        assert.ok(hitArea.x+hitArea.width<group.x&&group.width>=96,JSON.stringify({hitArea,group}));
+        assert.ok(hitArea.y+hitArea.height<group.y&&hitArea.width===group.width,JSON.stringify({hitArea,group}));
+        assert.ok((await schedules.locator('#scheduleGroup').boundingBox()).width>=170);
+        const unbound=schedules.locator('.schedule-job-state[data-status=unbound]').first();
+        assert.equal(await unbound.textContent(),'待绑定');
+        assert.equal(await unbound.evaluate(el=>getComputedStyle(el,'::before').content),'none');
+        const preset=schedules.getByRole('button',{name:'30秒',exact:true});
+        const summary=schedules.locator('#scheduleOptions summary');
+        assert.equal((await preset.boundingBox()).y,(await summary.boundingBox()).y);
+        await preset.click();
+        assert.equal(await preset.getAttribute('aria-pressed'),'true');
+        await schedules.locator('#schedulePeriod').fill('31');
+        assert.equal(await preset.getAttribute('aria-pressed'),'false');
+        await schedules.getByRole('button',{name:'指定时间',exact:true}).click();
+        const relativePreset=schedules.getByRole('button',{name:'1 分钟后',exact:true});
+        assert.equal((await relativePreset.boundingBox()).y,(await summary.boundingBox()).y);
+        await schedules.getByRole('button',{name:'倒计时',exact:true}).click();
         await chooseFromFile.click();
+        for(const id of ['schedulePickFile','repeatSelect']){
+          assert.equal(await page.locator('#'+id).evaluate(el=>getComputedStyle(el).appearance),'none');
+        }
         await checklist.getByRole('checkbox',{name:/设备信息/}).check();
         await page.screenshot({path:path.join(evidence,`schedules-picker-${theme}.png`),animations:'disabled'});
         await page.keyboard.press('Escape');
@@ -990,10 +1044,21 @@ try{
   await assert.rejects(page.evaluate(file=>window.desktop.openLog(file),firstLog),/找不到本次会话中保存的日志/);
   assert.equal((await openedLogs()).at(-1),renamedLog);
 
+  const logViewport=await page.evaluate(()=>[innerWidth,innerHeight]);
+  await resize(560,680);
   await olderLogName.dblclick();
+  await renameInput.fill('台架串口巡检 · 待归档');
+  assert.ok(await renameInput.evaluate(el=>{
+    const row=el.closest('li');
+    return el.getBoundingClientRect().width>=row.getBoundingClientRect().width*.75
+      && [...row.querySelectorAll('time,.collector-file-action')].every(node=>getComputedStyle(node).display==='none');
+  }));
+  await page.locator('#toast').waitFor({state:'hidden'});
+  await screenshot('collector-recent-rename-560');
   await renameInput.fill('取消的名称');
   await cancelRename.click();
   assert.equal((await renameAttempts()).length,2);
+  await resize(...logViewport);
   await olderLogName.dblclick();
   await renameInput.fill('Esc 取消的名称');
   await renameInput.press('Escape');
@@ -1177,7 +1242,7 @@ try{
     assert.deepEqual(await expr.evaluate(input=>{
       const style=getComputedStyle(input);
       return [style.height,style.fontSize,style.fontFamily===getComputedStyle(document.querySelector('#rxHex')).fontFamily];
-    }),wide?['42px','16px',true]:['36px','14px',true]);
+    }),wide?['42px','16px',true]:['30px','13.5px',true]);
   }
 
   for(const width of [560,740]){
@@ -1205,7 +1270,7 @@ try{
     assert.equal(await expr.inputValue(),await dec.inputValue());
     await key('AC').click();
     await key('7').click();
-    await key('⌫').click();
+    await key('退格').click();
     assert.equal(await expr.inputValue(),'0');
     await inlineBase.getByRole('button',{name:'HEX',exact:true}).click();
     assert.equal(await expr.inputValue(),'0x0');
@@ -1213,7 +1278,7 @@ try{
     await key('A').click();
     await key('F').click();
     assert.equal(await expr.inputValue(),'0xAF');
-    await key('⌫').click();
+    await key('退格').click();
     assert.equal(await expr.inputValue(),'0xA');
     await expr.fill('1 ÷ 0');
     assert.equal(await calcError.isVisible(),true);
@@ -1322,7 +1387,7 @@ try{
   });
   assert.equal(await expr.evaluate(el=>getComputedStyle(el).borderTopColor),
     await calcError.evaluate(el=>getComputedStyle(el).color));
-  await key('⌫').click();
+  await key('退格').click();
   assert.equal(await expr.inputValue(),'0x80000000');
   assert.equal(await expr.getAttribute('aria-invalid'),null);
   await key('+').click();
@@ -1457,7 +1522,7 @@ try{
   await expr.fill('0x80');
   await key('<<').click();
   assert.equal(await expr.inputValue(),'0x80 << ');
-  await key('⌫').click();
+  await key('退格').click();
   assert.equal(await expr.inputValue(),'0x80');
   await key('<<').click();
   await key('1').click();
@@ -1585,17 +1650,23 @@ try{
     assert.deepEqual(layout,{
       overflow:[],outside:[],wrapping:[],chipRows:calculator?[10]:[],keyRows:calculator?[6,6,6,6,6]:[],header:48,footer:44,
     },`${id}${suffix} at ${width}px ${theme}`);
-    const tallerCapture=calculator&&width<860;
+    const atAcceptanceHeight=calculator&&width<860;
     const height=await page.evaluate(()=>innerHeight);
-    if(tallerCapture)await resize(width,760);
+    if(atAcceptanceHeight)await resize(width,680);
     if(calculator){
       await body.evaluate(el=>{el.scrollTop=0;});
       const [keys,viewport]=await Promise.all([calcGrid.boundingBox(),body.boundingBox()]);
       assert.ok(keys.y+keys.height<=viewport.y+viewport.height,`Whole keypad visible at ${width}px ${theme}`);
+      assert.equal(await panel.locator('.radix-input:visible').count(),5);
+      const equals=calcGrid.locator('[data-cact="="]');
+      const box=await equals.boundingBox();
+      assert.equal(await equals.evaluate((el,{x,y})=>el.contains(document.elementFromPoint(x,y)),
+        {x:box.x+box.width/2,y:box.y+box.height/2}),true);
+      assert.equal(await calcGrid.getByRole('button',{name:'退格'}).locator('svg').evaluate(el=>getComputedStyle(el).width),'14px');
     }
     await page.mouse.move(0,0);
     await page.screenshot({path:path.join(evidence,`${id}${suffix}-${width}-${theme}.png`),animations:'disabled'});
-    if(tallerCapture)await resize(width,height);
+    if(atAcceptanceHeight)await resize(width,height);
   }
 
   const rects=async(top,bottom)=>{
@@ -1764,15 +1835,50 @@ try{
     await page.keyboard.press('Escape');
     await rail.getByRole('button',{name:'偏好设置'}).click();
     await assertFlatDialog(settingsDialog,'.settings-body');
+    assert.equal(await page.locator('#settingsTitle').evaluate(el=>el===document.activeElement),true);
     assert.equal(await page.locator(`#settingsDialog button[data-theme="${theme}"]`).getAttribute('aria-pressed'),'true');
     await settingsDialog.getByRole('button',{name:'取消',exact:true}).click();
     await collector.click();
   }
   await command.click();
-  const initial=await page.locator('#pinButton').getAttribute('aria-pressed');
-  await page.locator('#pinButton').click();
-  await page.waitForFunction(before=>document.querySelector('#pinButton').getAttribute('aria-pressed')!==before,initial);
-  await page.locator('#pinButton').click();
+  for(const [tool,title,content] of [
+    [timestamp,'时间换算使用说明','ISO 8601'],
+    [radix,'进制与 ASCII 转换说明','align_down(x, 4K)'],
+    [checksum,'校验与编码使用说明','SHA-256'],
+  ]){
+    await tool.click();
+    await page.locator('#helpButton').press('Enter');
+    const help=page.getByRole('dialog',{name:title});
+    await help.getByText(content,{exact:false}).first().waitFor();
+    assert.equal(await page.locator('#utilityHelpTitle').evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Escape');
+    await help.waitFor({state:'hidden'});
+  }
+  await command.click();
+  const pin=page.locator('#pinButton');
+  const nativePin=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isAlwaysOnTop());
+  await at560InBothThemes(async theme=>{
+    for(const pinned of [false,true]){
+      if(await nativePin()!==pinned)await pin.click();
+      await page.waitForFunction(value=>document.querySelector('#pinButton').getAttribute('aria-pressed')===String(value),pinned);
+      assert.equal(await nativePin(),pinned);
+      const label=pinned?'取消窗口置顶':'窗口置顶';
+      assert.equal(await pin.getAttribute('aria-label'),label);
+      assert.equal(await pin.getAttribute('title'),label);
+      const glyph=await pin.evaluate(el=>({
+        angle:getComputedStyle(el.querySelector('svg')).transform,
+        fill:getComputedStyle(el.querySelector('.pin-head')).fill,
+      }));
+      assert.equal(glyph.angle==='none',pinned);
+      assert.equal(glyph.fill==='none',!pinned);
+      if(!pinned)assert.match(glyph.angle,/^matrix\(0\.866025, 0\.5,/);
+      await page.mouse.move(0,0);
+      await page.locator('#toast').waitFor({state:'hidden'});
+      await screenshot('pin-'+theme+'-'+(pinned?'on':'off'));
+    }
+  });
+  await pin.click();
+  await page.waitForFunction(()=>document.querySelector('#pinButton').getAttribute('aria-pressed')==='false');
   await page.locator('#toast').waitFor({state:'hidden'});
 
   const availableVersion='9999.6.0';
@@ -1889,6 +1995,10 @@ try{
   await openDetails();
   assert.match(await update.locator('#updateReminder').textContent(),/24 小时/);
   await assertFlatDialog(update,'#updateBody');
+  assert.deepEqual(await update.evaluate(el=>{
+    const [title,body,button]=['#updateTitle','#updateBody','#closeUpdate'].map(id=>el.querySelector(id));
+    return [getComputedStyle(title).fontSize,getComputedStyle(body).fontSize,button.offsetHeight,getComputedStyle(button).fontSize];
+  }),['16px','13.5px',32,'13px']);
   assert.equal(await update.locator('#updateCurrent').textContent(),'当前版本 '+version);
   assert.equal(await primaryUpdate.isEnabled(),true);
   await recheck.click();
@@ -2014,7 +2124,12 @@ try{
   assert.equal(await primaryUpdate.textContent(),'重试安装');
   await update.locator('#updateReleasePage').click();
   assert.equal(await driveUpdate('page'),'https://github.com/tangyuanx/Tools/releases/tag/v9999.6.1');
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteUpdateCapture());
   await primaryUpdate.click();
+  await unsaved.getByRole('heading',{name:'重启并安装更新？'}).waitFor();
+  assert.equal(await unsaved.getByRole('button',{name:'重启安装',exact:true}).getAttribute('class'),'primary-button');
+  await screenshot('update-confirm-clean-dark');
+  await unsaved.getByRole('button',{name:'重启安装',exact:true}).click();
   await waitForUpdateStatus('正在准备安装…');
   await waitForCount('installCount',2);
   await driveUpdate('installResult','success');
@@ -2026,6 +2141,15 @@ try{
   assert.deepEqual(installs[0],installs[1]);
   await screenshot('update-installing-dark');
   await closeUpdate.click();
+
+  await editor.fill(edited+'\n# 普通退出焦点检查');
+  await page.locator('#closeWindow').click();
+  await unsaved.getByRole('heading',{name:'保存修改后退出？'}).waitFor();
+  assert.equal(await unsaved.getByRole('button',{name:'不保存退出',exact:true}).getAttribute('class'),'secondary-button');
+  assert.equal(await unsaved.getByRole('button',{name:'保存并退出',exact:true}).getAttribute('class'),'primary-button');
+  await unsaved.getByRole('button',{name:'取消退出',exact:true}).click();
+  await unsaved.waitFor({state:'hidden'});
+  await editor.fill(edited);
 
   await dragTab(checksum,command);
   const savedOrder=await order();

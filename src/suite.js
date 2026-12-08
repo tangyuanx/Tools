@@ -69,6 +69,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
     tab.innerHTML=icon(tool.icon)+'<span class="rail-label"></span><span class="suite-dot rail-dot" aria-hidden="true" hidden></span><span class="rail-tip" aria-hidden="true"></span>';
     tab.querySelector('.rail-label').textContent=tool.name;
     tab.addEventListener('click',()=>activateFromRail(tool));
+    tab.addEventListener('pointerleave',()=>tab.classList.remove('tip-suppressed'));
 
     const row=document.createElement('div');
     row.className='suite-catalog-row';
@@ -139,6 +140,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
   }
 
   function activate(tool){
+    shortcuts.querySelector('.suite-tool-button:hover')?.classList.add('tip-suppressed');
     if(active!==tool){
       if(active.id==='command')hideCommand();
       else if(active.id==='collector')collector.leave();

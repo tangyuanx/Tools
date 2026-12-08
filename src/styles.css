@@ -20,6 +20,7 @@
   --pri-ink: #ffffff;
   --led: #16a34a;
   --warn: #b45309;
+  --pin-accent: #2563eb;
   --ed-cur: #f3f4f6;
   --ed-scene: #0f1115;
   --ed-comment: #66707d;
@@ -53,6 +54,7 @@
   --pri-ink: #141414;
   --led: #22c55e;
   --warn: #e5a93c;
+  --pin-accent: #93baff;
   --ed-cur: rgba(255, 255, 255, .045);
   --ed-scene: #ffffff;
   --ed-comment: #858d99;
@@ -164,6 +166,10 @@ svg {
   font-size: 12px;
 }
 .settings-body select, .number-input, .prefix-input { padding: 0 8px; }
+.select-wrap { position: relative; min-width: 0; }
+.select-wrap > select { appearance: none; width: 100%; padding-right: 24px; }
+.select-wrap > [data-icon] { position: absolute; inset: 0 8px 0 auto; pointer-events: none; color: var(--ink-2); }
+.select-wrap svg, .schedule-options summary svg { width: 11px; height: 11px; }
 .number-input { width: 86px; }
 .prefix-input { width: 110px; font-family: var(--mono); }
 .switch {
@@ -256,13 +262,15 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .command-icon { width: 30px; padding: 0; color: var(--ink-2); }
 #sceneToggle[aria-expanded="false"], #findToggle[aria-expanded="true"], #saveButton.is-dirty,
 .command-repeat { background: var(--fill-soft); color: var(--ink); }
-.command-repeat:hover:not(:disabled), #saveButton.is-dirty:hover:not(:disabled) { background: var(--fill-soft-hover); }
+.command-repeat:hover:not(:disabled, [aria-disabled=true]), #saveButton.is-dirty:hover:not(:disabled) { background: var(--fill-soft-hover); }
 #saveButton { color: var(--ink-2); }
 #saveButton.is-dirty { font-weight: 500; }
 .command-primary { background: var(--pri); color: var(--pri-ink); }
-.command-primary:hover:not(:disabled) { background: var(--pri-hover); }
-.command-primary:active:not(:disabled) { background: var(--pri-press); }
-.command-primary:disabled { opacity: 1; background: var(--fill-soft); color: var(--ink-3); }
+.command-primary:hover:not(:disabled, [aria-disabled=true]) { background: var(--pri-hover); }
+.command-primary:active:not(:disabled, [aria-disabled=true]) { background: var(--pri-press); }
+.send-actions [aria-disabled=true] { cursor: default; }
+.command-repeat[aria-disabled=true] { color: var(--ink-3); }
+.command-primary:is(:disabled, [aria-disabled=true]) { opacity: 1; background: var(--fill-soft); color: var(--ink-3); }
 .send-actions .command-primary { min-width: 62px; }
 .command-actions svg { width: 14px; height: 14px; }
 .count-pill {
@@ -474,6 +482,7 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   max-width: 62%;
   height: 36px;
 }
+#targetAnchor { border: 1px solid transparent; }
 .target-anchor, .schedule-target {
   border-radius: 7px;
   background: var(--fill-soft);
@@ -491,12 +500,17 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   user-select: none;
   touch-action: none;
 }
-.unbound > .target-drag-zone, .schedule-target.unbound {
-  min-width: 184px;
+#targetAnchor.unbound:not(.picking), #logTargetAnchor.unbound > .target-drag-zone, .schedule-target.unbound {
   border-style: dashed;
   border-color: var(--stroke);
 }
-.target-anchor:has(.target-edit-btn) > .target-drag-zone { border-start-end-radius: 0; border-end-end-radius: 0; }
+#logTargetAnchor.unbound > .target-drag-zone { min-width: 184px; }
+#targetAnchor > .target-drag-zone {
+  height: 100%;
+  padding-inline-start: 4px;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
 .target-drag-zone:hover:not(:disabled), .target-drag-zone:active:not(:disabled) { background: transparent; }
 .target-drag-zone:active:not(:disabled), .target-drag-zone.picking, .picking > .target-drag-zone { cursor: grabbing; }
 .target-puck {
@@ -549,8 +563,13 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 @container (max-width: 600px) {
   .sheet-header { padding-inline: 10px; gap: 6px; }
   .sheet-footer { padding-inline: 10px; gap: 6px; }
-  .foot-status { min-width: 5em; gap: 0; }
-  .foot-status .status-indicator { display: none; }
+  #commandView .target-anchor { max-width: 49%; }
+  #commandView .foot-status { gap: 0; }
+  #commandView .status-indicator { display: none; }
+  #commandView :is(.foot-right, .editor-metadata) { gap: 5px; }
+  #commandView .editor-metadata { min-width: 0; }
+  #commandView .foot-right { max-width: 51%; }
+  #selectionText { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 }
 
 .target-note-row { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--stroke-soft); }
@@ -572,7 +591,7 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .schedules-dialog .dialog-heading { flex: none; align-items: center; padding: 12px 3px; }
 .schedules-dialog .dialog-heading h2 { margin: 0; font-size: 15px; }
 .schedules-dialog .dialog-heading .icon-button { margin: 0; }
-.schedules-dialog :focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
+.schedules-dialog :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--ink-2); outline-offset: -2px; }
 .schedules-layout {
   display: grid;
   grid-template-columns: 238px minmax(0, 1fr);
@@ -630,11 +649,10 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .schedule-job strong { font-size: 12px; font-weight: 500; }
 .schedule-job-target { font-size: 11px; color: var(--ink-2); }
 .schedule-job-state { display: flex; align-items: center; gap: 3px; font-size: 10px; color: var(--ink-2); white-space: nowrap; }
-.schedule-job-state::before,.schedule-state:not([data-status=unbound])::before { content: ''; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--ink-3); }
+.schedule-job-state:not([data-status=unbound])::before,.schedule-state:not([data-status=unbound])::before { content: ''; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--ink-3); }
 .schedule-job-state[data-status=running]::before,.schedule-state[data-status=running]::before { background: var(--led); }
 .schedule-next { font: 10px var(--mono); }
 .schedule-next:empty,.schedule-job-state:has([data-next-at]) > span:first-child { display: none; }
-.schedule-job-state[data-status=unbound] > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .schedule-job > .schedule-error { grid-column: 2 / -1; }
 .schedule-toggle { position: relative; width: 22px; height: 14px; padding: 0; border-radius: 8px; background: var(--fill-soft-hover); }
 .schedule-toggle::before { content: ''; position: absolute; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-3); }
@@ -659,7 +677,8 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .schedule-file-picker { position: absolute; top: 24px; right: 0; z-index: 2; width: min(360px,100%); max-height: min(310px,calc(100dvh - 145px)); display: flex; flex-direction: column; border-radius: 9px; background: var(--sheet); box-shadow: var(--shadow-flyout); overflow: hidden; }
 .schedule-file-head,.schedule-file-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 9px; background: var(--sheet-sub); }
 .schedule-file-head { border-bottom: 1px solid var(--stroke-soft); }
-.schedule-file-head select { flex: 1; min-width: 0; height: 26px; padding: 0 3px; border: 0; background: transparent; font-size: 12.5px; }
+.schedule-file-select { flex: 1; }
+.schedule-file-select select { height: 26px; padding-left: 3px; border: 0; background: transparent; font-size: 12.5px; text-overflow: ellipsis; }
 .schedule-file-head .icon-button { width: 22px; height: 22px; }
 .schedule-file-head .icon-button svg { width: 12px; height: 12px; }
 .schedule-pick-list { min-height: 0; overflow: auto; display: grid; gap: 6px; padding: 6px; }
@@ -675,7 +694,7 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .schedule-file-foot { flex-wrap: wrap; border-top: 1px solid var(--stroke-soft); color: var(--ink-2); font-size: 11.5px; }
 .schedule-picker-actions button { padding: 0 7px; min-height: 24px; font-size: 11.5px; white-space: nowrap; }
 .schedule-toolbar { flex: none; display: grid; gap: 7px; margin-inline: 16px; padding-block: 9px 8px; border-top: 1px solid var(--stroke-soft); }
-.schedule-binding { display: grid; grid-template-columns: minmax(184px,5fr) minmax(0,3fr); gap: 8px; }
+.schedule-binding { display: grid; grid-template-columns: minmax(0,5fr) minmax(112px,3fr); gap: 8px; }
 .schedule-group-field {
   position: relative;
   display: flex;
@@ -706,8 +725,9 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .schedule-presets { display: flex; gap: 4px; flex-wrap: wrap; }
 .schedule-presets button { height: 22px; padding: 0 6px; font-size: 11px; color: var(--ink-2); white-space: nowrap; background: var(--fill-soft); border-radius: 4px; }
 .schedule-presets button:hover { background: var(--fill-soft-hover); color: var(--ink); }
+.schedule-presets button[aria-pressed=true] { background: var(--pri); color: var(--pri-ink); }
 .schedule-options { position: relative; margin-left: auto; font-size: 11.5px; color: var(--ink-2); }
-.schedule-options summary { display: flex; align-items: center; height: 22px; padding: 0 6px; cursor: pointer; user-select: none; list-style: none; border-radius: 4px; }
+.schedule-options summary { display: flex; align-items: center; gap: 3px; white-space: nowrap; height: 22px; padding: 0 6px; cursor: pointer; user-select: none; list-style: none; border-radius: 4px; }
 .schedule-options summary:hover,.schedule-options[open] summary { background: var(--fill-hover); color: var(--ink); }
 .schedule-options summary::-webkit-details-marker { display: none; }
 .schedule-options-panel { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 1; width: 248px; display: grid; gap: 9px; padding: 10px 12px; background: var(--sheet); border-radius: 8px; box-shadow: var(--shadow-flyout); }
@@ -727,11 +747,16 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 .editor-pick-actions .editor-pick-primary { background: var(--pri-ink); color: var(--pri); font-weight: 500; }
 .editor-pick-actions .editor-pick-primary:hover { opacity: .9; background: var(--pri-ink); }
 @media (max-width:680px) {
-  .schedules-layout { grid-template-columns: 196px minmax(0,1fr); }
+  .schedules-layout { grid-template-columns: 184px minmax(0,1fr); }
   .schedule-sidebar { padding: 8px; }
   .schedule-editor,.schedule-footer { padding-inline: 12px; }
-  .schedule-toolbar { margin-inline: 12px; }
-  .schedule-presets button { padding-inline: 4px; }
+  .schedule-toolbar { margin-inline: 12px; gap: 6px; padding-block: 8px 7px; }
+  .schedule-binding { grid-template-columns: minmax(0,1fr); gap: 6px; }
+  .schedule-binding .schedule-target { height: 32px; }
+  .schedule-group-field { height: 30px; }
+  .schedule-presets { gap: 3px; }
+  .schedule-presets button { padding-inline: 4px; font-size: 10.5px; }
+  .schedule-options summary { padding-inline: 4px; font-size: 11px; }
 }
 
 .update-dialog {
@@ -739,7 +764,7 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   padding: 24px;
 }
 .update-dialog[open] { display: flex; flex-direction: column; }
-#updateTitle { flex: none; margin: 0 0 20px; font-size: 20px; font-weight: 400; }
+#updateTitle { flex: none; margin: 0 0 14px; font-size: 16px; font-weight: 500; }
 #updateBody {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -749,12 +774,12 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   background: var(--sheet);
   border: 1px solid var(--stroke);
   border-radius: 10px;
-  font-size: 16px;
+  font-size: 13.5px;
   overflow: auto;
   overflow-wrap: anywhere;
 }
 #updateBody > p { margin: 0; }
-#updateReminder { color: var(--ink-2); font-size: 13px; }
+#updateReminder { color: var(--ink-2); }
 #updateDetail { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 #updateProgress, #updateCardProgress {
   display: block;
@@ -775,14 +800,13 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
   animation: update-sweep 1.15s ease-in-out infinite alternate;
 }
 @keyframes update-sweep { from { background-position: left; } to { background-position: right; } }
-.update-actions { display: flex; flex: none; justify-content: flex-end; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
-.update-actions button { min-height: 40px; padding: 8px 14px; font-size: 16px; }
+.update-actions { display: flex; flex: none; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.update-actions button { min-height: 32px; padding: 0 12px; font-size: 13px; }
 .update-notes {
   max-height: 180px;
   overflow: auto;
   padding-top: 12px;
   border-top: 1px solid var(--stroke-soft);
-  font-size: 13px;
   line-height: 1.7;
   color: var(--ink-2);
 }
