@@ -150,11 +150,12 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
   function error(message=''){$('scheduleError').textContent=message;$('scheduleError').hidden=!message;}
   function renderTarget(){
     const button=$('scheduleTarget');
-    const name=picking?'拖到目标后释放':target?targetLabel(target):'未绑定';
+    const name=picking?'松开绑定 · Esc 取消':target?targetLabel(target):'按住拖到目标输入区';
     $('scheduleTargetLabel').textContent=name;
-    button.dataset.bound=String(Boolean(target));
+    button.classList.toggle('unbound',!target);
+    button.classList.toggle('picking',picking);
     button.setAttribute('aria-label',`发送目标：${name}`);
-    button.title=picking?'Esc 取消':target?`${name}\n按住拖动可更换`:'按住并拖到目标输入区';
+    button.title=picking?name:target?`${name}\n按住拖动可更换`:'按住并拖到目标输入区';
   }
   function setDate(date){
     $('scheduleDate').value=`${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}`;
@@ -302,6 +303,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     // Keep native drag sources alive while scheduler state events arrive.
     if(dragId)return;
     const list=$('scheduleList'),focusKey=list.contains(document.activeElement)?document.activeElement.dataset.focusKey:null;list.replaceChildren();
+    $('scheduleTarget').disabled=!picking&&(busy||!canPick());
     $('scheduleNew').disabled=busy||picking;$('scheduleGroupNew').disabled=busy||picking;for(const node of $('scheduleGroupForm').elements)node.disabled=busy||picking;
     $('scheduleDelete').hidden=!id;$('scheduleDelete').disabled=busy||picking;
     const job=jobs.find(j=>j.id===id),state=$('scheduleState');
@@ -356,13 +358,13 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
   const drag=bindTargetDrag($('scheduleTarget'),{canStart:()=>!busy&&!picking&&canPick(),onDrag:pick,onCancel:cancelPick,onClick:()=>error('按住目标按钮，拖到目标输入区后释放。')});
   dialog.addEventListener('cancel',event=>{
     if(dragId){event.preventDefault();endDrag();}
-    else if(picking){event.preventDefault();drag.cancel();cancelPick();}
+    else if(picking){event.preventDefault();if(!drag.cancel())cancelPick();}
     else if(!filePicker.hidden){event.preventDefault();closeFilePicker(true);}
     else if($('scheduleOptions').open){event.preventDefault();$('scheduleOptions').open=false;$('scheduleOptions').querySelector('summary').focus();}
   });
   dialog.addEventListener('close',()=>{
     if(editorPicking||dialog.open)return;
-    stopTicker();endDrag();drag.cancel();cancelPick();
+    stopTicker();endDrag();if(!drag.cancel())cancelPick();
     void desktop.releaseScheduleDraft?.().catch(e=>toast(e.message));
   });
   $('scheduleList').addEventListener('dragover',event=>{

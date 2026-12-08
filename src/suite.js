@@ -445,11 +445,13 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   let busy=false;
   let fileMenu;
   let editing;
+  let renameQueue=Promise.resolve();
   const copyMenu=$('logCopyMenu');
   const savedName=$('logSavedName');
   const renameForm=$('logRenameForm');
   const renameInput=$('logRenameName');
   const recent=new Map();
+  const renames=new Map();
   const saveTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hourCycle:'h23'});
   const filename=file=>file.split(/[\\/]/).at(-1);
 
@@ -470,8 +472,9 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     $('logTargetAnchor').classList.toggle('locked',!!locked&&!picking);
     $('logTargetAnchor').classList.toggle('unbound',!state.session);
     $('logTargetAnchor').classList.toggle('picking',picking);
-    $('logTargetTitle').textContent=picking?'松开绑定 · Esc 取消':state.session||'未绑定会话';
+    $('logTargetTitle').textContent=picking?'松开绑定 · Esc 取消':state.session||'按住拖到日志会话';
     $('logTargetTitle').title=state.session||'';
+    $('logTarget').setAttribute('aria-label',`采集目标：${$('logTargetTitle').textContent}`);
     $('logOutputText').textContent=state.output||'—';
     $('logOutputPath').title=state.output?'复制保存目录 · '+state.output:'保存目录';
     $('logOutputPath').disabled=!state.output;
@@ -483,7 +486,7 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     $('logIndicator').dataset.active=String(running);
     $('logIndicator').dataset.ready=String(state.stage==='ready');
     const message=state.detail||{
-      unbound:'按住左下准星拖到已开启日志的 MobaXterm 会话。',
+      unbound:'按住左下目标按钮，拖到已开启日志的 MobaXterm 会话。',
       ready:'已关联日志文件，点击右上角开始采集。',
       saved:'已锁定起止边界并保存。',
     }[state.stage]||'';
@@ -547,7 +550,8 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   function apply(value){
     if(!value||value.cancelled)return;
     if(value.lastFile!==state.lastFile||value.active!==state.active)closeFileMenu();
-    if(editing?.button===savedName&&!editing.saving&&(value.active||value.lastFile!==editing.file))closeRename();
+    if(editing?.button===savedName&&(value.active||value.lastFile!==editing.file)
+      &&value.rename?.file!==editing.file)closeRename();
     if(value.active){
       if(!state.active)activity='';
       if(value.detail?.startsWith('最近写入 '))activity=value.detail;
@@ -574,7 +578,10 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     if(busy)return;
     busy=true;
     render();
-    try{apply(await work());}catch(error){toast(error.message);}
+    try{
+      if(!picking)await renameQueue;
+      apply(await work());
+    }catch(error){toast(error.message);}
     finally{busy=false;render();}
   }
 
@@ -595,11 +602,16 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
 
   function beginRename(button){
     const file=button.dataset.path;
-    if(editing?.saving||!file)return;
-    closeRename();
-    editing={button,file,saving:false};
-    renameInput.value=filename(file).slice(0,-4);
-    renameInput.removeAttribute('aria-invalid');
+    if(!file||editing?.file===file||renames.get(file)?.saving)return;
+    if(editing){
+      void commitRename(true);
+      closeRename();
+    }
+    const original=filename(file).slice(0,-4);
+    editing=renames.get(file)||{file,original,draft:original};
+    editing.button=button;
+    renameInput.value=editing.draft;
+    renderRename();
     button.after(renameForm);
     button.hidden=true;
     renameForm.hidden=false;
@@ -685,32 +697,71 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   }
   const renameSave=$('logRenameSave');
   const renameCancel=$('logRenameCancel');
-  const keepRenameFocus=()=>document.body.dataset.tool==='collector'
-    &&(document.activeElement===document.body||renameForm.contains(document.activeElement));
-  renameCancel.addEventListener('click',()=>closeRename(true));
-  renameInput.addEventListener('input',()=>renameInput.removeAttribute('aria-invalid'));
-  renameForm.addEventListener('submit',async event=>{
-    event.preventDefault();
+  function renderRename(){
+    const saving=!!editing?.saving;
+    renameInput.readOnly=saving;
+    if(editing?.failed)renameInput.setAttribute('aria-invalid','true');
+    else renameInput.removeAttribute('aria-invalid');
+    for(const button of [renameSave,renameCancel])button.setAttribute('aria-disabled',String(saving));
+  }
+  function cancelRename(){
     if(!editing||editing.saving)return;
-    const {file}=editing;
-    editing.saving=true;
-    renameInput.readOnly=renameSave.disabled=renameCancel.disabled=true;
-    try{
-      const renamed=await desktop.renameLog(file,renameInput.value);
-      closeRename(keepRenameFocus());
-      if(renamed)toast('日志已重命名');
-    }catch(error){
-      editing.saving=false;
-      renameInput.setAttribute('aria-invalid','true');
-      if(keepRenameFocus())renameInput.focus();
-      toast(error.message);
-    }finally{
-      renameInput.readOnly=renameSave.disabled=renameCancel.disabled=false;
+    renames.delete(editing.file);
+    closeRename(true);
+  }
+  async function commitRename(automatic=false){
+    const edit=editing;
+    if(!edit||edit.saving||(automatic&&edit.failed))return;
+    const {file,original}=edit;
+    const name=edit.draft.trim();
+    if(!name||name===original){
+      renames.delete(file);
+      closeRename(!automatic&&renameForm.contains(document.activeElement));
+      return;
     }
+    // The form can move to another row while this file's request is pending.
+    edit.saving=true;
+    edit.failed=false;
+    renames.set(file,edit);
+    renderRename();
+    // The collector worker processes one operation at a time.
+    const request=renameQueue.then(()=>desktop.renameLog(file,name));
+    renameQueue=request.catch(()=>{});
+    try{
+      const renamed=await request;
+      renames.delete(file);
+      if(editing===edit)closeRename(!automatic&&renameForm.contains(document.activeElement));
+      if(renamed&&!editing)toast('日志已重命名');
+    }catch(error){
+      edit.saving=false;
+      edit.failed=true;
+      if(editing===edit)renderRename();
+      toast(editing&&editing!==edit?`${filename(file)} · ${error.message}`:error.message);
+    }
+  }
+  renameCancel.addEventListener('click',cancelRename);
+  renameInput.addEventListener('input',()=>{
+    if(!editing||editing.saving)return;
+    editing.draft=renameInput.value;
+    editing.failed=false;
+    renderRename();
+  });
+  renameForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    void commitRename();
+  });
+  renameForm.addEventListener('pointerdown',event=>{
+    // Keep focus inside until an in-form pointer action has run. Keyboard
+    // navigation still moves freely between the input and both buttons.
+    if(event.button===0&&event.target!==renameInput)event.preventDefault();
+  });
+  renameForm.addEventListener('focusout',event=>{
+    if(!renameForm.contains(event.relatedTarget))void commitRename(true);
   });
   document.addEventListener('pointerdown',event=>{
     if(fileMenu&&!copyMenu.contains(event.target))closeFileMenu();
-  });
+    if(editing&&!renameForm.contains(event.target))void commitRename(true);
+  },true);
   document.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||document.body.dataset.tool!=='collector')return;
     if(fileMenu){
@@ -718,7 +769,7 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
       closeFileMenu(true);
     }else if(editing&&renameForm.contains(event.target)){
       event.preventDefault();
-      if(!editing.saving)closeRename(true);
+      cancelRename();
     }else if(picking){
       event.preventDefault();
       void cancelPick();
@@ -727,5 +778,5 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   desktop.onLogState?.(apply);
   desktop.logState?.().then(apply).catch(error=>toast(error.message));
   render();
-  return {leave(){closeFileMenu();if(!editing?.saving)closeRename();void cancelPick();}};
+  return {leave(){closeFileMenu();void commitRename(true);closeRename();void cancelPick();}};
 }

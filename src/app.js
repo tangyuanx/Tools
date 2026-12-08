@@ -43,15 +43,19 @@ function status(message){
 }
 
 function renderTarget(){
-  const session=/^(?:MoTTY|PuTTY)$/i.test(target.sessionName||'')?'终端会话':target.sessionName;
-  const address=target.sessionAddress;
+  const session=/^(?:MoTTY|PuTTY)$/i.test(target?.sessionName||'')?'终端会话':target?.sessionName;
+  const address=target?.sessionAddress;
   const endpoint=address
     ? `${address.includes(':')?'['+address+']':address}${target.sessionPort?':'+target.sessionPort:''}`
     : '';
-  const name=target.alias||[target.name,endpoint,session||target.title].filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ');
-  $('targetAnchor').classList.remove('unbound');
+  const name=picking?'松开绑定 · Esc 取消':target
+    ?target.alias||[target.name,endpoint,session||target.title].filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ')
+    :'按住拖到目标输入区';
+  $('targetAnchor').classList.toggle('unbound',!target);
   $('targetLabel').textContent=name;
-  $('targetButton').title=[name,target.sessionKey,target.detail,target.strategy].filter(Boolean).join(' · ');
+  $('targetButton').title=picking?name:target
+    ?[name,target.sessionKey,target.detail,target.strategy].filter(Boolean).join(' · ')
+    :'按住并拖到目标输入区释放绑定';
   $('targetButton').setAttribute('aria-label',`发送目标：${name}`);
 }
 
@@ -420,24 +424,26 @@ function showTarget(){
 function setPicking(value){
   picking=value;
   $('targetAnchor').classList.toggle('picking',value);
+  renderTarget();
   renderControls();
 }
 
 async function beginTargetPick(){
+  let rebound=false;
   setPicking(true);
   status('拖到目标输入区后释放 · Esc 取消');
   try{
     const picked=await desktop.pickTarget();
     if(!picked.cancelled){
       target=picked;
-      renderTarget();
-      toast(`已绑定 ${$('targetLabel').textContent}`);
+      rebound=true;
     }
   }catch(error){
     toast(error.message);
     if(error.message.includes('辅助功能'))showTarget();
   }finally{
     setPicking(false);
+    if(rebound)toast(`已绑定 ${$('targetLabel').textContent}`);
     status(target?'就绪':'待选择目标');
   }
 }

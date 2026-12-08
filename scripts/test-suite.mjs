@@ -146,6 +146,37 @@ try{
   const findBar=page.locator('.find-pill');
   const settingsDialog=page.getByRole('dialog',{name:'发送设置'});
   const target=footer.locator('.target-anchor');
+  const commandTarget=target.locator('.target-drag-zone');
+  const targetMeasurements=[];
+  async function assertTarget(button,{unbound=false,record=false}={}){
+    await page.mouse.move(0,0);
+    const sizes=await button.evaluate(el=>{
+      const puck=el.querySelector('.target-puck'),svg=puck.querySelector('svg');
+      const rect=node=>[node.getBoundingClientRect().width,node.getBoundingClientRect().height];
+      return {
+        button:el.id,viewport:innerWidth,theme:document.documentElement.dataset.theme,
+        hitArea:rect(el),puck:[puck.offsetWidth,puck.offsetHeight],
+        icon:[parseFloat(getComputedStyle(svg).width),parseFloat(getComputedStyle(svg).height)],
+        border:getComputedStyle(el).borderTopStyle,
+      };
+    });
+    assert.equal(sizes.hitArea[1],36);
+    assert.deepEqual(sizes.puck,[26,26]);
+    assert.deepEqual(sizes.icon,[15,15]);
+    assert.equal(sizes.border,unbound?'dashed':'solid');
+    if(unbound)assert.ok(sizes.hitArea[0]>=184,JSON.stringify(sizes));
+    if(record)targetMeasurements.push(sizes);
+  }
+  async function at560InBothThemes(fn){
+    const [width,height,original]=await page.evaluate(()=>[innerWidth,innerHeight,document.documentElement.dataset.theme]);
+    await resize(560);
+    for(const theme of ['light','dark']){
+      if(await page.locator('html').getAttribute('data-theme')!==theme)await page.locator('#themeButton').click();
+      await fn(theme);
+    }
+    if(await page.locator('html').getAttribute('data-theme')!==original)await page.locator('#themeButton').click();
+    await resize(width,height);
+  }
 
   assert.equal(await view.locator('.action-sidebar').count(),0);
   assert.equal(await header.evaluate(el=>el.getBoundingClientRect().height),48);
@@ -430,8 +461,23 @@ try{
   await findToggle.click();
   assert.equal(await findBar.isHidden(),true);
 
-  assert.equal(await target.locator('#targetLabel').textContent(),'拖到目标窗口');
-  await target.getByRole('button',{name:'编辑目标备注或查看帮助'}).click();
+  assert.equal(await target.locator('#targetLabel').textContent(),'按住拖到目标输入区');
+  await page.locator('#toast').waitFor({state:'hidden'});
+  await at560InBothThemes(async theme=>{
+    await assertTarget(commandTarget,{unbound:true,record:true});
+    await screenshot(`target-command-unbound-560-${theme}`);
+  });
+  const editTarget=target.getByRole('button',{name:'编辑目标备注或查看帮助'});
+  const note=await editTarget.boundingBox();
+  assert.deepEqual([note.width,note.height],[28,28]);
+  assert.equal(await editTarget.evaluate(el=>getComputedStyle(el,'::before').borderLeftWidth),'1px');
+  await page.mouse.move(note.x+note.width/2,note.y+note.height/2);
+  await page.mouse.down();
+  await page.mouse.move(note.x+note.width+12,note.y+note.height/2);
+  await page.mouse.up();
+  assert.equal(await target.and(page.locator('.picking')).count(),0);
+  assert.equal(await page.locator('#targetDialog').isHidden(),true);
+  await editTarget.click();
   await assertFlatDialog(page.locator('#targetDialog'),'.help-content');
   await page.keyboard.press('Escape');
   const sendSettings=footer.getByRole('button',{name:'发送设置',exact:true});
@@ -448,7 +494,7 @@ try{
   // accessibility permissions or typing into an external application.
   await desktop.evaluate(({BrowserWindow,ipcMain})=>{
     const window=BrowserWindow.getAllWindows()[0];
-    let firstPick, pickCount=0, queued;
+    let firstPick, schedulePick, pickCount=0, queued;
     function handle(channel,fn){
       const key='desktop:'+channel;
       ipcMain.removeHandler(key);
@@ -460,11 +506,19 @@ try{
         commandCount:queued.commands.length,rounds:queued.rounds==='loop'?null:queued.rounds,
       });
     }
-    handle('pick',()=>{
+    handle('pick',options=>{
+      if(options?.scope==='schedule')return new Promise(resolve=>{schedulePick=resolve;});
       if(++pickCount===1)return new Promise(resolve=>{firstPick=resolve;});
       return {id:'suite-target',name:'测试终端',sessionName:'用于验证长窗口名称截断的测试会话'};
     });
-    handle('cancel-pick',()=>firstPick({cancelled:true}));
+    handle('cancel-pick',()=>{
+      if(schedulePick){schedulePick({cancelled:true});schedulePick=null;}
+      else firstPick({cancelled:true});
+    });
+    window.suiteFinishSchedulePick=()=>{
+      schedulePick({id:'suite-draft',name:'测试定时目标',sessionName:'用于验证长定时目标名称截断的测试会话'.repeat(8)});
+      schedulePick=null;
+    };
     handle('start',options=>{
       queued=options;
       window.suiteQueued=options;
@@ -475,18 +529,38 @@ try{
     handle('resume',()=>send('resumed'));
     handle('stop',()=>send('stopped'));
   });
-  async function dragTarget(button=target.locator('#targetButton')){
+  async function dragTarget(button=commandTarget){
     const {x,y,width,height}=await button.boundingBox();
-    await page.mouse.move(x+width/2,y+height/2);
+    const start=x+width-5;
+    await page.mouse.move(start,y+height/2);
     await page.mouse.down();
-    await page.mouse.move(x+width/2+10,y+height/2-12,{steps:3});
+    await page.mouse.move(start+3,y+height/2);
+    assert.equal(await page.locator('.picking:visible').count(),0);
+    await page.mouse.move(start+4,y+height/2);
   }
+  await commandTarget.hover();
+  await assertBackground(target,'--fill-soft-hover');
+  assert.deepEqual(await target.evaluate(el=>{
+    const transform=node=>new DOMMatrixReadOnly(getComputedStyle(node).transform);
+    return [transform(el).m42,transform(el.querySelector('.target-puck')).a];
+  }),[-1,1.06]);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await assertBackground(target,'--fill-soft-hover');
+  assert.deepEqual(await target.evaluate(el=>[el,el.querySelector('.target-puck')].map(node=>getComputedStyle(node).transform)),['none','none']);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.mouse.move(0,0);
+  await editTarget.focus();
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await commandTarget.evaluate(el=>el.matches(':focus-visible')&&getComputedStyle(el).outlineWidth==='2px'),true);
   await dragTarget();
   await footer.locator('.target-anchor.picking').waitFor();
+  assert.equal(await target.locator('#targetLabel').textContent(),'松开绑定 · Esc 取消');
+  await assertBackground(target,'--pri');
+  await assertBackground(target.locator('.target-puck'),'--pri-ink');
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await footer.locator('.target-anchor.picking').waitFor({state:'detached'});
-  assert.equal(await target.locator('#targetLabel').textContent(),'拖到目标窗口');
+  assert.equal(await target.locator('#targetLabel').textContent(),'按住拖到目标输入区');
   await dragTarget();
   await page.mouse.up();
   await target.getByText('测试终端 · 用于验证长窗口名称截断的测试会话').waitFor();
@@ -495,6 +569,8 @@ try{
   await send.click();
   const progress=header.locator('#sendProgress');
   await progress.waitFor();
+  assert.equal(await commandTarget.isDisabled(),true);
+  assert.equal(await editTarget.isDisabled(),true);
   assert.equal((await progress.boundingBox()).height,1.5);
   assert.equal(await send.isHidden(),true);
   const delivery=await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteQueued);
@@ -523,12 +599,21 @@ try{
       assert.equal(await scenePane.locator('[aria-current=location]').getAttribute('title'),'接口');
       assert.ok((await page.locator('#editorArea').boundingBox()).width>=300);
       await sceneToggle.click();
+      await editor.selectText();
+      await send.click();
+      await header.getByRole('button',{name:'停止',exact:true}).click();
+      await send.waitFor();
     }
     for(const theme of ['light','dark']){
       if(await page.locator('html').getAttribute('data-theme')!==theme)await page.locator('#themeButton').click();
       await page.mouse.move(0,0);
       assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
       assert.equal(await page.locator('.encoding-meta').isVisible(),width>660);
+      if(width===560){
+        await assertTarget(commandTarget,{record:true});
+        await editor.selectText();
+        await footer.locator('#selectionText').waitFor();
+      }
       await assertBackground(fileButton,'--fill-soft');
       await assertBackground(target,'--fill-soft');
       await assertBackground(footer,'--sheet');
@@ -540,7 +625,7 @@ try{
             if(region.hidden)continue;
             const frame=region.getBoundingClientRect();
             if(region.scrollWidth>region.clientWidth)outside.push(region.className);
-            for(const el of region.querySelectorAll('button,.doc-trigger,[data-icon],.editor-metadata,.encoding-meta')){
+            for(const el of region.querySelectorAll('button,.doc-trigger,[data-icon],.foot-status,.editor-metadata,.encoding-meta')){
               if(el.closest('[hidden]')||!el.getClientRects().length)continue;
               const rect=el.getBoundingClientRect();
               if(rect.left<frame.left||rect.right>frame.right||rect.top<frame.top||rect.bottom>frame.bottom||el.scrollWidth>el.clientWidth){
@@ -554,6 +639,12 @@ try{
       }
       if(width!==640)await screenshot(`command-${width}-${theme}`);
       await findToggle.click();
+      if(width===560){
+        await editor.selectText();
+        await footer.locator('#selectionText').waitFor();
+        await footer.locator('#commandStatus').waitFor();
+        await screenshot(`target-command-bound-560-${theme}`);
+      }
       await openSchedules();
       await schedules.waitFor();
       await assertBackground(schedules.locator('.schedule-sidebar'),'--sheet-sub');
@@ -572,11 +663,33 @@ try{
       if(width!==640)await screenshot(`schedules-${width}-${theme}`);
       assert.ok(scheduleLayout.editorShare>=.60&&scheduleLayout.textareaShare>=.50,`Schedules editor layout at ${width}px ${theme}: ${JSON.stringify(scheduleLayout)}`);
       if(width===560){
+        const scheduleTarget=schedules.locator('#scheduleTarget');
+        await assertTarget(scheduleTarget,{unbound:true,record:true});
+        const [hitArea,group]=await Promise.all([scheduleTarget.boundingBox(),schedules.locator('.schedule-group-field').boundingBox()]);
+        assert.equal(hitArea.y,group.y);
+        assert.ok(hitArea.x+hitArea.width<group.x&&group.width>=96,JSON.stringify({hitArea,group}));
         await chooseFromFile.click();
         await checklist.getByRole('checkbox',{name:/设备信息/}).check();
         await page.screenshot({path:path.join(evidence,`schedules-picker-${theme}.png`),animations:'disabled'});
         await page.keyboard.press('Escape');
         await checklist.waitFor({state:'hidden'});
+        await schedules.locator('#scheduleNew').click();
+        await dragTarget(scheduleTarget);
+        await scheduleTarget.and(page.locator('.picking')).waitFor();
+        assert.match(await scheduleTarget.textContent(),/Esc 取消/);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await scheduleTarget.and(page.locator('.unbound:not(.picking)')).waitFor();
+        await dragTarget(scheduleTarget);
+        await scheduleTarget.and(page.locator('.picking')).waitFor();
+        await page.mouse.up();
+        await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteFinishSchedulePick());
+        const scheduleName=scheduleTarget.locator('.target-name');
+        await scheduleName.filter({hasText:'测试定时目标'}).waitFor();
+        assert.equal(await scheduleName.evaluate(el=>el.scrollWidth>el.clientWidth&&getComputedStyle(el).textOverflow==='ellipsis'),true);
+        await assertTarget(scheduleTarget,{record:true});
+        await schedules.locator('#scheduleName').focus();
+        await screenshot(`target-schedules-bound-560-${theme}`);
       }
       await page.keyboard.press('Escape');
       await schedules.waitFor({state:'hidden'});
@@ -644,7 +757,11 @@ try{
     const {existsSync,renameSync}=process.getBuiltinModule('node:fs');
     const appRequire=process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(),'electron','main.cjs'));
     const {LogWorker}=appRequire('./log-worker.cjs');
-    let worker,pick,saveIndex=0;
+    let worker,pick,holdRename,saveIndex=0;
+    window.suiteRenameAttempts=[];
+    window.suiteHoldNextRename=()=>{
+      holdRename=new Promise(resolve=>{window.suiteReleaseRename=resolve;});
+    };
     const base={active:false,busy:false,canStart:false,detail:'',retryable:false,output:dirname(logFolder)};
     const files=[firstLog,secondLog,firstLog];
     const transitions={
@@ -660,8 +777,17 @@ try{
         this.request=async(operation,value)=>{
           if(operation==='rename'){
             const {file,destination}=value;
-            if(existsSync(destination))throw new Error('该目录已有同名日志，请换一个名称。');
-            renameSync(file,destination);
+            window.suiteRenameAttempts.push(value);
+            this.pending.set('suite-rename',value);
+            try{
+              if(holdRename){
+                const held=holdRename;
+                holdRename=null;
+                await held;
+              }
+              if(existsSync(destination))throw new Error('该目录已有同名日志，请换一个名称。');
+              renameSync(file,destination);
+            }finally{this.pending.delete('suite-rename');}
             const lastFile=this.state.lastFile===file?destination:this.state.lastFile;
             this.update({...this.state,lastFile},value);
           }else this.update({...this.state,...transitions[operation](value)});
@@ -685,7 +811,11 @@ try{
       pick(worker.state);
       pick=null;
     };
-    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[logFolder]});
+    window.suiteOutputChoices=0;
+    dialog.showOpenDialog=async()=>{
+      window.suiteOutputChoices++;
+      return {canceled:false,filePaths:[logFolder]};
+    };
     window.suiteClipboardWrites=[];
     clipboard.writeText=value=>window.suiteClipboardWrites.push(value);
     window.suiteOpenedLogs=[];
@@ -694,6 +824,15 @@ try{
   await page.evaluate(()=>window.desktop.connectLog());
   await page.locator('#logConnect').click();
   await logTarget.waitFor();
+  await at560InBothThemes(async theme=>{
+    await assertTarget(logTarget,{unbound:true,record:true});
+    const [area,pathname,change]=await Promise.all([
+      logFooter.boundingBox(),page.locator('#logOutputPath').boundingBox(),page.locator('#logOutputChange').boundingBox(),
+    ]);
+    assert.equal(area.height,44);
+    assert.ok(pathname.x+pathname.width<=change.x&&change.x+change.width<=area.x+area.width);
+    await screenshot(`target-collector-unbound-560-${theme}`);
+  });
   assert.equal(await logAction.isDisabled(),true);
   await assertBackground(logIndicator,'--ink-3');
   await dragTarget(logTarget);
@@ -701,7 +840,7 @@ try{
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await logFooter.locator('.picking').waitFor({state:'detached'});
-  await logTarget.getByText('未绑定会话').waitFor();
+  await logTarget.getByText('按住拖到日志会话').waitFor();
   await dragTarget(logTarget);
   await logFooter.locator('.picking').waitFor();
   await page.mouse.up();
@@ -811,6 +950,10 @@ try{
   assert.deepEqual(await openedLogs(),[firstLog,firstLog,secondLog,logFolder,path.dirname(secondLog)]);
 
   const renameInput=page.getByRole('textbox',{name:'日志文件名（保留 .log 扩展名）'});
+  const renameAttempts=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteRenameAttempts);
+  const saveRename=page.getByRole('button',{name:'保存文件名'});
+  const cancelRename=page.getByRole('button',{name:'取消重命名'});
+  const outsideRename=page.locator('.collector-stats');
   const clipboardCount=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteClipboardWrites.length);
   const writesBeforeRename=await clipboardCount();
   await savedName.dblclick();
@@ -818,23 +961,29 @@ try{
   assert.equal(await renameInput.evaluate(input=>input.value.slice(input.selectionStart,input.selectionEnd)),path.basename(firstLog,'.log'));
   await page.screenshot({path:path.join(evidence,'collector-rename.png')});
   await renameInput.fill('../越界');
-  await renameInput.press('Enter');
+  await outsideRename.click();
   await page.getByText('文件名无效，请换一个名称。',{exact:true}).waitFor();
+  assert.equal(await renameInput.getAttribute('aria-invalid'),'true');
+  assert.equal(await renameInput.evaluate(el=>document.activeElement===el),false);
   const duplicate=path.join(logFolder,'重复.log');
   await writeFile(duplicate,'已有日志');
   await renameInput.fill('重复');
   await renameInput.press('Enter');
   await page.getByText('该目录已有同名日志，请换一个名称。',{exact:true}).waitFor();
+  await outsideRename.click();
+  await outsideRename.click();
+  assert.equal((await renameAttempts()).length,1);
   assert.equal(await readFile(duplicate,'utf8'),'已有日志');
   assert.equal((await stat(firstLog)).size,190874);
   await renameInput.fill('巡检完成');
-  await renameInput.press('Enter');
+  await outsideRename.click();
   await savedName.and(page.getByRole('button',{name:'巡检完成.log',exact:true})).waitFor();
   const renamedLog=path.join(logFolder,'巡检完成.log');
   await assert.rejects(stat(firstLog),{code:'ENOENT'});
   assert.equal(await readFile(renamedLog,'utf8'),'x'.repeat(190874));
   assert.deepEqual(await recentRows.locator('.collector-filename').allTextContents(),['巡检完成.log',path.basename(secondLog)]);
   assert.equal(await clipboardCount(),writesBeforeRename);
+  assert.equal((await renameAttempts()).length,2);
   await checkCopy(savedName,'巡检完成.log');
   await checkCopy(recentRows.first().getByRole('button',{name:'复制路径'}),renamedLog);
   await page.locator('#logOpen').click();
@@ -843,20 +992,79 @@ try{
 
   await olderLogName.dblclick();
   await renameInput.fill('取消的名称');
+  await cancelRename.click();
+  assert.equal((await renameAttempts()).length,2);
+  await olderLogName.dblclick();
+  await renameInput.fill('Esc 取消的名称');
   await renameInput.press('Escape');
   await olderLogName.and(page.getByRole('button',{name:path.basename(secondLog),exact:true})).waitFor();
   assert.equal(await olderLogName.evaluate(button=>button===document.activeElement),true);
   await olderLogName.click({button:'right'});
   await logMenu.getByRole('button',{name:'重命名'}).click();
   await renameInput.fill('历史日志已复核');
-  await renameInput.press('Enter');
+  await renameInput.press('Tab');
+  assert.equal(await saveRename.evaluate(el=>el===document.activeElement),true);
+  assert.equal((await renameAttempts()).length,2);
+  await saveRename.click();
   await olderLogName.and(page.getByRole('button',{name:'历史日志已复核.log',exact:true})).waitFor();
   assert.equal((await stat(path.join(path.dirname(secondLog),'历史日志已复核.log'))).size,190874);
   assert.equal(await savedName.textContent(),'巡检完成.log');
   await savedName.press('F2');
-  await renameInput.press('Enter');
+  await renameInput.fill('  巡检完成  ');
+  await outsideRename.click();
+  await renameInput.waitFor({state:'hidden'});
+  await savedName.dblclick();
+  await renameInput.fill('   ');
+  await page.locator('#logCopyPath').click();
   await renameInput.waitFor({state:'hidden'});
   assert.equal(await savedName.textContent(),'巡检完成.log');
+  assert.equal((await renameAttempts()).length,3);
+
+  // Hold the first filesystem operation across a second edit. The request for
+  // the second file waits for the worker, and neither result takes its focus.
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteHoldNextRename());
+  await savedName.dblclick();
+  await renameInput.fill('巡检归档');
+  await olderLogName.dblclick();
+  await renameInput.fill('历史日志归档');
+  await renameInput.press('Tab');
+  await page.keyboard.press('Tab');
+  assert.equal(await cancelRename.evaluate(el=>el===document.activeElement),true);
+  await page.keyboard.press('Tab');
+  assert.equal(await renameInput.evaluate(el=>el.readOnly),true);
+  await page.locator('#logRenameForm').evaluate(form=>form.requestSubmit());
+  await outsideRename.click();
+  assert.deepEqual((await renameAttempts()).slice(3).map(rename=>rename.file),[renamedLog]);
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteReleaseRename());
+  await olderLogName.and(page.getByRole('button',{name:'历史日志归档.log',exact:true})).waitFor();
+  await savedName.and(page.getByRole('button',{name:'巡检归档.log',exact:true})).waitFor();
+  assert.deepEqual((await renameAttempts()).slice(3).map(rename=>path.basename(rename.destination)),['巡检归档.log','历史日志归档.log']);
+  assert.equal((await stat(path.join(path.dirname(secondLog),'历史日志归档.log'))).size,190874);
+
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteHoldNextRename());
+  await savedName.dblclick();
+  await renameInput.fill('重复');
+  await olderLogName.dblclick();
+  await renameInput.fill('请保留这份编辑');
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteReleaseRename());
+  await page.getByText('巡检归档.log · 该目录已有同名日志，请换一个名称。',{exact:true}).waitFor();
+  assert.equal(await renameInput.inputValue(),'请保留这份编辑');
+  assert.equal(await renameInput.getAttribute('aria-invalid'),null);
+  await cancelRename.click();
+  await savedName.dblclick();
+  assert.equal(await renameInput.inputValue(),'重复');
+  assert.equal(await renameInput.getAttribute('aria-invalid'),'true');
+  const outputChoices=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteOutputChoices);
+  const beforeChoosingOutput=await outputChoices();
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteHoldNextRename());
+  await renameInput.fill('更改目录前保存');
+  const changeOutput=page.locator('#logOutputChange');
+  await changeOutput.click();
+  assert.equal(await outputChoices(),beforeChoosingOutput);
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteReleaseRename());
+  await savedName.and(page.getByRole('button',{name:'更改目录前保存.log',exact:true})).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('#logOutputChange').disabled);
+  assert.equal(await outputChoices(),beforeChoosingOutput+1);
 
   // Restore the long title for the existing truncation and layout checks.
   await savedName.press('F2');
@@ -1406,6 +1614,7 @@ try{
       await collector.click();
       await page.mouse.move(0,0);
       const logRects=await rects(logHeader,logFooter);
+      if(width===560)await assertTarget(logTarget,{record:true});
       assert.deepEqual(logRects,commandRects,`Log anchors at ${width}px ${theme}`);
       assert.equal(logRects.head.height,48);
       assert.equal(logRects.foot.height,44);
@@ -1895,6 +2104,7 @@ try{
   console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
   console.log('Log Collector anchors, metrics, background activity, saved-log rename, directory actions, and four viewport widths in both themes passed.');
+  console.log('Target buttons at 560 px:',JSON.stringify(targetMeasurements));
   console.log('Timestamp, Radix & ASCII calculator, and Checksum & Codec interactions, clipboard, and four viewport widths in both themes passed.');
   console.log('Title bar, drawer, rail reorder, theme, tool switching, editor selection, log engine startup, pin and app exit passed.');
 }catch(error){
