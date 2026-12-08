@@ -16,13 +16,14 @@ test('classic conhost receives Unicode and one physical Enter only when enabled,
   const readyFile=path.join(dir,'ready'),recordsFile=path.join(dir,'records'),errorFile=path.join(dir,'error');
   const system32=path.join(process.env.SystemRoot,'System32');
   const fixture=fileURLToPath(new URL('fixtures/windows-console.ps1',import.meta.url));
-  // Explicit conhost with its own console, even on systems configured to use Windows Terminal.
-  const child=spawn(path.join(system32,'conhost.exe'),[path.join(system32,'WindowsPowerShell/v1.0/powershell.exe'),
+  // The fixture allocates a separate console after detaching from any launcher console.
+  const child=spawn(path.join(system32,'WindowsPowerShell/v1.0/powershell.exe'),[
     '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fixture],{
-    windowsHide:false,stdio:'ignore',env:{...process.env,TOOLS_CONSOLE_READY:readyFile,TOOLS_CONSOLE_RECORDS:recordsFile,TOOLS_CONSOLE_ERROR:errorFile},
+    windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,TOOLS_CONSOLE_READY:readyFile,TOOLS_CONSOLE_RECORDS:recordsFile,TOOLS_CONSOLE_ERROR:errorFile},
   });
-  let spawnError,backend;
+  let spawnError,backend,stderr='';
   child.once('error',error=>{spawnError=error;});
+  child.stderr.on('data',buffer=>stderr+=buffer);
   const read=async file=>fs.readFile(file,'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;});
   async function waitFor(fn,message){
     const deadline=Date.now()+10000;
@@ -32,7 +33,7 @@ test('classic conhost receives Unicode and one physical Enter only when enabled,
       const result=await fn();if(result)return result;
       await delay(25);
     }while(child.exitCode===null&&Date.now()<deadline);
-    throw new Error(message);
+    throw new Error(`${message} (exit ${child.exitCode ?? child.signalCode ?? 'pending'})${stderr ? `\n${stderr.trim()}` : ''}`);
   }
   async function records(){
     const lines=(await read(recordsFile)).split('\n');
@@ -40,16 +41,16 @@ test('classic conhost receives Unicode and one physical Enter only when enabled,
     return lines.map(line=>JSON.parse(line));
   }
   try{
-    const handle=await waitFor(async()=>BigInt((await read(readyFile)).trim()),'The classic console fixture did not start');
+    const ready=await waitFor(async()=>{const contents=await read(readyFile);return contents&&JSON.parse(contents);},'The classic console fixture did not start');
+    assert.equal(ready.pid,child.pid,'Only the newly allocated fixture console may receive input');
+    const handle=BigInt(ready.handle);
     const koffi=require('koffi'),user=koffi.load('user32.dll'),hwnd=koffi.as(handle,'void *');
     const point=koffi.struct('ConsoleFixturePoint',{x:'int32_t',y:'int32_t'});
     const clientToScreen=user.func('int __stdcall ClientToScreen(void *window, _Inout_ ConsoleFixturePoint *point)');
     const cursor=user.func('int __stdcall GetCursorPos(_Out_ ConsoleFixturePoint *point)');
     const move=user.func('int __stdcall SetCursorPos(int x, int y)');
     const visible=user.func('int __stdcall IsWindowVisible(void *window)');
-    const pidOf=user.func('uint32_t __stdcall GetWindowThreadProcessId(void *window, _Out_ uint32_t *pid)');
     const show=user.func('int __stdcall ShowWindow(void *window, int command)');
-    const pid=[0];pidOf(hwnd,pid);assert.equal(pid[0],child.pid,'Only the spawned fixture console may receive input');
     assert.equal(visible(hwnd),1,'Fixture requires a visible classic console on the isolated runner');
     const picked={x:48,y:48},parked={x:72,y:64};
     assert.equal(clientToScreen(hwnd,picked),1);assert.equal(clientToScreen(hwnd,parked),1);
