@@ -19,7 +19,7 @@ test('classic conhost receives Unicode and one physical Enter only when enabled,
   // The fixture allocates a separate console after detaching from any launcher console.
   const child=spawn(path.join(system32,'WindowsPowerShell/v1.0/powershell.exe'),[
     '-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',fixture],{
-    windowsHide:true,stdio:['ignore','ignore','pipe'],env:{...process.env,TOOLS_CONSOLE_READY:readyFile,TOOLS_CONSOLE_RECORDS:recordsFile,TOOLS_CONSOLE_ERROR:errorFile},
+    windowsHide:false,stdio:['ignore','ignore','pipe'],env:{...process.env,TOOLS_CONSOLE_READY:readyFile,TOOLS_CONSOLE_RECORDS:recordsFile,TOOLS_CONSOLE_ERROR:errorFile},
   });
   let spawnError,backend,stderr='';
   child.once('error',error=>{spawnError=error;});
@@ -50,8 +50,12 @@ test('classic conhost receives Unicode and one physical Enter only when enabled,
     const cursor=user.func('int __stdcall GetCursorPos(_Out_ ConsoleFixturePoint *point)');
     const move=user.func('int __stdcall SetCursorPos(int x, int y)');
     const visible=user.func('int __stdcall IsWindowVisible(void *window)');
+    const className=user.func('int __stdcall GetClassNameW(void *window, _Out_ uint16_t *name, int length)');
     const show=user.func('int __stdcall ShowWindow(void *window, int command)');
-    assert.equal(visible(hwnd),1,'Fixture requires a visible classic console on the isolated runner');
+    const classBuffer=Buffer.alloc(256),classLength=className(hwnd,classBuffer,128);
+    const windowClass=classBuffer.subarray(0,classLength*2).toString('utf16le');
+    assert.equal(windowClass,'ConsoleWindowClass','Fixture requires a classic console HWND');
+    await waitFor(()=>visible(hwnd)===1,'The fixture console window did not become visible');
     const picked={x:48,y:48},parked={x:72,y:64};
     assert.equal(clientToScreen(hwnd,picked),1);assert.equal(clientToScreen(hwnd,parked),1);
     assert.equal(move(picked.x,picked.y),1);

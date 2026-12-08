@@ -6,6 +6,12 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 public static class ConsoleFixture {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ConsoleOptions {
+        public int Mode;
+        public int UseShowWindow;
+        public ushort ShowWindow;
+    }
     // INPUT_RECORD and its KEY_EVENT_RECORD union member, using the wide API.
     [StructLayout(LayoutKind.Explicit, Size = 20)]
     private struct InputRecord {
@@ -17,6 +23,7 @@ public static class ConsoleFixture {
     }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool FreeConsole();
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AllocConsole();
+    [DllImport("kernel32.dll")] private static extern int AllocConsoleWithOptions(ref ConsoleOptions options, out int result);
     [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
     [DllImport("kernel32.dll", SetLastError = true)] private static extern uint GetConsoleProcessList([Out] uint[] processes, uint capacity);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -26,7 +33,15 @@ public static class ConsoleFixture {
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ReadConsoleInputW(IntPtr handle, out InputRecord record, uint length, out uint read);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     public static IntPtr CreateConsoleInput(uint fixturePid) {
-        if (!FreeConsole() || !AllocConsole()) throw new Win32Exception();
+        if (!FreeConsole()) throw new Win32Exception();
+        try {
+            var options = new ConsoleOptions { Mode = 1, UseShowWindow = 1, ShowWindow = 1 };
+            int result;
+            Marshal.ThrowExceptionForHR(AllocConsoleWithOptions(ref options, out result));
+            if (result != 1) throw new InvalidOperationException("Expected a new console window.");
+        } catch (EntryPointNotFoundException) {
+            if (!AllocConsole()) throw new Win32Exception();
+        }
         uint[] clients = new uint[2];
         if (GetConsoleProcessList(clients, (uint)clients.Length) != 1 || clients[0] != fixturePid)
             throw new InvalidOperationException("The input console must belong exclusively to the fixture.");
@@ -51,7 +66,34 @@ public static class ConsoleFixture {
     }
 }
 '@
-    $inputHandle = [ConsoleFixture]::CreateConsoleInput([uint32]$PID)
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        # The hosted runner may delegate new consoles to Windows Terminal. Select
+        # Console Host during fixture allocation only and restore the runner's values.
+        $startup = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Console\%%Startup')
+        $backup = @{}
+        try {
+            foreach ($name in @('DelegationConsole', 'DelegationTerminal')) {
+                if ($startup.GetValueNames() -contains $name) {
+                    $backup[$name] = @{
+                        Value = $startup.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                        Kind = $startup.GetValueKind($name)
+                    }
+                } else {
+                    $backup[$name] = $null
+                }
+                $startup.SetValue($name, '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}', [Microsoft.Win32.RegistryValueKind]::String)
+            }
+            $inputHandle = [ConsoleFixture]::CreateConsoleInput([uint32]$PID)
+        } finally {
+            foreach ($name in $backup.Keys) {
+                if ($null -eq $backup[$name]) { $startup.DeleteValue($name, $false) }
+                else { $startup.SetValue($name, $backup[$name].Value, $backup[$name].Kind) }
+            }
+            $startup.Dispose()
+        }
+    } else {
+        $inputHandle = [ConsoleFixture]::CreateConsoleInput([uint32]$PID)
+    }
     $consoleWindow = [ConsoleFixture]::GetConsoleWindow()
     if ($consoleWindow -eq [IntPtr]::Zero) { throw 'The fixture did not get a console HWND.' }
     [ConsoleFixture]::ShowWindow($consoleWindow, 5) | Out-Null
