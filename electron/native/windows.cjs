@@ -145,16 +145,18 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     if(!same(api.foreground(),t.window))throw new Error('目标输入区已改变，未发送任何内容');
     // A classic console has one input surface. A shared terminal HWND cannot
     // establish which pane is focused, so it still needs the bound point.
-    if(!t.consoleWindow||!same(gui(t.thread).focus,t.element)){
+    // Win32 can report the console client as the window owner. Query the
+    // foreground input queue for a classic console's actual keyboard focus.
+    if(!t.consoleWindow||!same(gui(0).focus,t.element)){
       clickAt(point);
       await sleep(70);
     }
     if(t.epoch!==epoch)throw new Error('发送已取消');
-    const info=gui(t.thread),focus=info.focus;
+    const info=gui(t.consoleWindow?0:t.thread),focus=info.focus;
     if(!api.valid(focus)||!(within(t.element,focus)||within(focus,t.element))||!within(t.window,focus)||!api.enabled(focus))throw new Error('所选区域未取得输入焦点，请选择实际文本框或终端输入区');
     const focusedClass=text(focus,api.className);
     if(nativeEdit(focusedClass)&&(BigInt(api.style(focus,-16))&0x800n)!==0n)throw new Error('目标输入区为只读');
-    t.inputFocus=focus;t.focusThread=pidOf(focus).thread;checkNativeFocus(t);
+    t.inputFocus=focus;t.focusThread=t.consoleWindow?0:pidOf(focus).thread;checkNativeFocus(t);
   }
   function drop(id){const t=targets.get(id);targets.delete(id);if(t?.automation)void worker.call('drop',{targetId:t.automation.targetId}).catch(()=>{});}
   async function pick(){
@@ -165,7 +167,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     const {pid,thread}=pidOf(element);if(!pid||excluded.has(pid))throw new Error('不能将工具自身绑定为目标');
     const className=text(element,api.className),processInfo=hostId.pid===pid?hostInfo:identity(pid),id=randomUUID();
     const terminal=nativeTerminal(className,processInfo.name),background=nativeEdit(className)||terminal;
-    const consoleWindow=same(element,window)&&/^ConsoleWindowClass$/i.test(className)&&/^(?:conhost|OpenConsole)$/i.test(processInfo.name);
+    const consoleWindow=same(element,window)&&/^ConsoleWindowClass$/i.test(className);
     if(/^(Button|Static|ScrollBar|SysListView32|SysTreeView32|SysTabControl32|ToolbarWindow32)$/i.test(className))throw new Error('此区域不是文本输入区，请选择实际文本框或终端输入区');
     let automation=null;
     if(!background){

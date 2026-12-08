@@ -107,7 +107,7 @@ test('cancel during click settling preserves subsequent user movement even back 
   await assert.rejects(pending,/取消/);assert.deepEqual(state.cursor,{x:-500,y:260});
 });
 test('a focused classic console uses its exact HWND without a click',async()=>{
-  const {backend,state}=setup({className:'ConsoleWindowClass',processName:'conhost'});
+  const {backend,state}=setup({className:'ConsoleWindowClass',processName:'powershell'});
   state.element=state.focus=1;
   const t=await backend.pick();const context=await backend.prepare(t.id);await backend.enter(t.id);
   assert.deepEqual(state.mouse,[]);assert.deepEqual(state.keys,[13]);backend.finish(t.id,context);

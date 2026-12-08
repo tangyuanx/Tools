@@ -61,7 +61,8 @@ test('classic conhost receives Unicode and one physical Enter only when enabled,
     assert.equal(move(picked.x,picked.y),1);
     backend=require('../electron/native/windows.cjs').createBackend();
     assert.equal(backend.pointerHit().handle,String(handle),'Only the verified fixture may be bound');
-    const target=await backend.pick();assert.equal(target.name.toLowerCase(),'conhost');
+    const target=await backend.pick();
+    assert.ok(target.sessionKey.endsWith(` · 输入区 ${handle}`),'Binding must keep the exact fixture HWND');
     assert.equal(move(parked.x,parked.y),1);
     const {SendQueue}=require('../electron/queue.cjs');const queue=new SendQueue(backend);
     async function send(command,enter){
