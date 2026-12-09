@@ -1,6 +1,6 @@
 {
   "name": "tools-workbench",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "工具工作台 · 命令定向、日志采集与离线实用工具",
   "main": "electron/main.cjs",
   "private": true,

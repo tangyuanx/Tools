@@ -553,6 +553,21 @@ kbd { padding: 3px 5px; border-radius: 4px; background: var(--fill-soft); font: 
 
 .foot-status { display: flex; align-items: center; min-width: 0; gap: 6px; color: var(--ink-2); white-space: nowrap; }
 .foot-status #statusText { overflow: hidden; text-overflow: ellipsis; }
+#commandView .sheet-footer:has(#commandStatus[data-delivery]) {
+  height: auto;
+  padding-block: 4px 7px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+#commandStatus[data-delivery] {
+  order: 1;
+  flex: 0 0 100%;
+  align-items: baseline;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#commandStatus[data-delivery] #statusText { overflow: visible; }
+#commandStatus[data-failed] .status-indicator { background: var(--warn); }
 .foot-right { display: flex; align-items: center; flex: none; gap: 8px; margin-left: auto; color: var(--ink-2); white-space: nowrap; }
 .foot-link { flex: none; height: 24px; padding: 0 6px; border-radius: 5px; color: var(--ink-2); font-size: 12px; }
 .foot-link:hover:not(:disabled) { color: var(--ink); }

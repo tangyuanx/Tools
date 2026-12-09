@@ -18,7 +18,13 @@ class SendQueue extends EventEmitter {
     const r={id:randomUUID(),commands:Object.freeze(commands.map(c=>Object.freeze(Array.from(c)))),targetId,interval,characterInterval,rounds:rounds==='loop'?Infinity:rounds,enter:!!enter,index:0,round:0,char:0,total:0,phase:'prepare',paused:false,timer:null,remaining:0,deadline:0,busy:false,restore:null};
     this.run=r;this.publish('started');this.schedule(0);return {id:r.id};
   }
-  state(type,error){const r=this.run;return r?{type,id:r.id,index:r.index,commandCount:r.commands.length,round:r.round+1,rounds:Number.isFinite(r.rounds)?r.rounds:null,total:r.total,paused:r.paused,error}:null;}
+  state(type,error,r=this.run){
+    if(!r)return null;
+    const state={type,id:r.id,index:r.index,commandCount:r.commands.length,round:r.round+1,rounds:Number.isFinite(r.rounds)?r.rounds:null,total:r.total,paused:r.paused,error};
+    const delivery=r.delivery||(type==='completed'?r.lastDelivery:null);
+    if(delivery){const {phase,body,enterStatus,reason,modifiers}=delivery;state.delivery={phase,body,enterStatus,reason,modifiers};}
+    return state;
+  }
   publish(type,error){const state=this.state(type,error);if(state)this.emit('state',state);}
   schedule(ms){const r=this.run;if(!r||r.paused)return;r.remaining=ms;r.deadline=this.clock()+ms;r.timer=this.setTimer(()=>{r.timer=null;void this.step(r);},ms);}
   async step(r){
@@ -26,45 +32,68 @@ class SendQueue extends EventEmitter {
     r.busyDone=new Promise(resolve=>r.resolveBusy=resolve);this.activeSteps.add(r);
     try {
       if(r.phase==='prepare') {
-        r.restore=await this.backend.prepare(r.targetId);
+        r.delivery=this.backend.createDelivery?.(r.targetId,r.commands[r.index].length,r.enter);
+        r.restore=await this.backend.prepare(r.targetId,r.delivery);
         if(this.run!==r){await this.backend.finish(r.targetId,r.restore);return;}
         r.phase='typing';
       } else if(r.phase==='typing') {
-        await this.backend.character(r.targetId,r.commands[r.index][r.char]);if(this.run!==r)return;r.char++;
-        if(r.char===r.commands[r.index].length)r.phase='finish';
-      } else if(r.phase==='finish') {
-        if(r.enter)await this.backend.enter(r.targetId);
+        const last=r.char===r.commands[r.index].length-1;
+        await this.backend.character(r.targetId,r.commands[r.index][r.char],r.delivery,last);if(this.run!==r)return;r.char++;
+        if(last)r.phase='finish';
+        // Windows foreground input can continue in this step while still
+        // checking the target again before Enter. A pause keeps the boundary.
+        if(!(last&&r.enter&&r.restore?.inlineEnter&&!r.paused))return this.advance(r);
+      } else if(r.phase==='wait') {r.phase='prepare';}
+      if(r.phase==='finish'&&!r.paused){
+        if(r.enter)await this.backend.enter(r.targetId,r.delivery);
         if(this.run!==r)return;
+        if(r.delivery)r.delivery.phase='finish';
         await this.backend.finish(r.targetId,r.restore);if(this.run!==r)return;r.restore=null;r.total++;r.index++;r.char=0;
+        this.recordDelivery(r,'completed');
         if(r.index===r.commands.length){r.index=0;r.round++;}
         if(r.round>=r.rounds){const done=this.state('completed');this.run=null;this.emit('state',done);return;}
         r.phase='wait';
-      } else if(r.phase==='wait') {r.phase='prepare';}
-      if(this.run!==r)return;
-      this.publish('progress');
-      // Wait once between commands (including crossing a round), never before the first.
-      // Start the first character immediately; the configured delay only applies
-      // between adjacent characters in the same command.
-      const delay=r.phase==='wait'?r.interval:r.phase==='typing'&&r.char>0?r.characterInterval:0;
-      if(r.paused)r.remaining=delay;else this.schedule(delay);
+      }
+      this.advance(r);
     } catch(error) {
       if(this.run!==r)return;
+      if(r.delivery?.reason==='none')r.delivery.reason='unexpected';
       const failed=this.state('failed',String(error.message||error));this.run=null;
-      try{await this.backend.finish(r.targetId,r.restore);}catch{}
+      this.recordDelivery(r,'failed');
+      try{await this.backend.finish(r.targetId,r.restore,{failed:true});}catch{}
       this.emit('state',failed); // Never retry a possibly delivered character or Enter.
     } finally {r.busy=false;this.activeSteps.delete(r);r.resolveBusy();}
+  }
+  advance(r){
+    if(this.run!==r)return;
+    this.publish('progress');
+    if(this.run!==r)return;
+    // Only adjacent characters and commands receive their configured delay.
+    const delay=r.phase==='wait'?r.interval:r.phase==='typing'&&r.char>0?r.characterInterval:0;
+    if(r.paused)r.remaining=delay;else this.schedule(delay);
+  }
+  recordDelivery(r,outcome){
+    if(!r.delivery)return;
+    r.lastDelivery=r.delivery;r.delivery=null;
+    try{this.backend.recordDelivery?.(r.lastDelivery,outcome);}catch{}
   }
   pause(){const r=this.run;if(!r||r.paused)return;r.remaining=Math.max(0,r.deadline-this.clock());if(r.timer!==null)this.clearTimer(r.timer);r.timer=null;r.paused=true;this.publish('paused');}
   resume(){const r=this.run;if(!r||!r.paused)return;r.paused=false;this.publish('resumed');if(!r.busy)this.schedule(r.remaining);}
   stop(){
     if(this.stopPromise)return this.stopPromise;
-    const r=this.run,stopped=r?this.state('stopped'):null;this.run=null;
+    const r=this.run;this.run=null;
     if(r?.timer!==null&&r?.timer!==undefined)this.clearTimer(r.timer);
     const pending=[...this.activeSteps].map(step=>step.busyDone);
     this.stopPromise=(async()=>{
       if(r)try{await this.backend.finish(r.targetId,r.restore);}catch{}
       // Native resources must remain alive until all outstanding calls have settled.
-      await Promise.all(pending);if(stopped)this.emit('state',stopped);
+      await Promise.all(pending);
+      if(r){
+        if(r.delivery)r.delivery.reason='cancelled';
+        const stopped=this.state('stopped',undefined,r);
+        this.recordDelivery(r,'cancelled');
+        this.emit('state',stopped);
+      }
     })().finally(()=>{this.stopPromise=null;});
     return this.stopPromise;
   }

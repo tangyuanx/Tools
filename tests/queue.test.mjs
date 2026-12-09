@@ -22,3 +22,15 @@ test('snapshot survives caller changes, rejects malformed parameters and overlap
 test('character interval controls only characters inside a command and is snapshotted',async()=>{const s=setup();const input={...options,commands:['ABC'],rounds:1,enter:false,characterInterval:17};s.queue.start(input);input.characterInterval=999;await s.drain();assert.equal(s.output.join(''),'ABC');assert.equal(s.waits.filter(x=>x===17).length,2);assert.equal(s.waits.includes(999),false);for(const value of [-1,1001,1.5])assert.throws(()=>s.queue.start({...options,characterInterval:value}));});
 
 test('closing waits for outstanding native calls and repeated stop joins the same cleanup',async()=>{let resolve;const s=setup({prepare:()=>new Promise(r=>resolve=r)});s.queue.start(options);await s.step();let settled=false;const one=s.queue.stop();const two=s.queue.stop();assert.equal(one,two);one.then(()=>settled=true);await Promise.resolve();assert.equal(settled,false);assert.throws(()=>s.queue.start(options));resolve({restore:true});await one;assert.equal(settled,true);assert.equal(s.queue.activeSteps.size,0);});
+
+test('pausing while the final character is pending defers inline Enter until resume',async()=>{
+  let finishCharacter;
+  const s=setup({prepare:async()=>({inlineEnter:true}),character:(_id,c)=>new Promise(resolve=>{
+    finishCharacter=()=>{s.output.push(c);resolve();};
+  })});
+  s.queue.start({...options,commands:['A'],rounds:1});await s.step();await s.step();
+  s.queue.pause();finishCharacter();await Promise.resolve();
+  assert.deepEqual(s.output,['A']);assert.equal(s.tasks.size,0);
+  s.queue.resume();await s.drain();
+  assert.deepEqual(s.output,['A','\n']);assert.equal(s.states.at(-1).type,'completed');
+});

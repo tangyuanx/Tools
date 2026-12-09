@@ -5,9 +5,11 @@ import {once} from 'node:events';
 const require=createRequire(import.meta.url);
 const {createBackend}=require('../electron/native/windows.cjs');
 const {SendQueue}=require('../electron/queue.cjs');
+const {DeliveryBroker}=require('../electron/delivery.cjs');
 
-function setup({className='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{}}={}){
+function setup({className='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{},record,clock}={}){
   const state={foreground:99,cursor:{x:-500,y:260},origin:{x:-540,y:200},focus:10,alive:true,enabled:true,readonly:false,covered:false,clicks:0,warps:0,mouse:[],keys:[],keyboard:[],shortInput:false,calls:[],verify:null,onFocus:null,activate:true,failClick:false,partialClick:null,messages:[],postSuccess:true,visible:true,parent:1,hostPid,hostReplaced:false,element:10,elementTitle:'会话一',hostTitle:'终端窗口'};
+  Object.assign(state,{held:new Set(),layout:1,enterScan:0x1c,activations:[]});
   const metrics={76:-1920,77:-200,78:3840,79:1280};
   const functions={
     GetCursorPos:p=>{Object.assign(p,state.cursor);return 1;},SetCursorPos:(x,y)=>{state.warps++;state.cursor={x,y};return 1;},
@@ -17,11 +19,11 @@ function setup({className='CustomTerminal',automation=null,pickError=null,proces
     GetWindowTextW:(h,b)=>{const value=h===1?state.hostTitle:state.elementTitle;b.write(value,'utf16le');return value.length;},GetWindowLongPtrW:()=>state.readonly?0x800:0,
     GetParent:()=>1,GetWindowRect:(_h,r)=>{Object.assign(r,{left:100,top:200,right:500,bottom:500});return 1;},ChildWindowFromPointEx:h=>h,EnumChildWindows:()=>1,
     GetGUIThreadInfo:(_thread,info)=>{info.focus=state.focus;return 1;},
-    GetForegroundWindow:()=>state.foreground,SetForegroundWindow:h=>{if(state.activate)state.foreground=h;return +state.activate;},
+    GetForegroundWindow:()=>state.foreground,SetForegroundWindow:h=>{state.activations.push(h);if(state.activate)state.foreground=h;return +state.activate;},
     SetFocus:()=>10,AttachThreadInput:()=>1,IsChild:(parent,child)=>+(parent===1&&child===10),ShowWindow:()=>1,IsIconic:()=>0,
     ScreenToClient:(_h,p)=>{p.x-=state.origin.x;p.y-=state.origin.y;return 1;},ClientToScreen:(_h,p)=>{p.x+=state.origin.x;p.y+=state.origin.y;return 1;},
-    GetClientRect:(_h,r)=>{Object.assign(r,{left:0,top:0,right:400,bottom:300});return 1;},GetAsyncKeyState:()=>0,GetSystemMetrics:index=>metrics[index],
-    GetKeyboardLayout:()=>1,MapVirtualKeyExW:(vk,mode,layout)=>{assert.deepEqual([vk,mode,layout],[13,0,1]);return 0x1c;},
+    GetClientRect:(_h,r)=>{Object.assign(r,{left:0,top:0,right:400,bottom:300});return 1;},GetAsyncKeyState:key=>state.held.has(key)?0x8000:0,GetSystemMetrics:index=>metrics[index],
+    GetKeyboardLayout:()=>state.layout,MapVirtualKeyExW:(vk,mode,layout)=>{assert.deepEqual([vk,mode,layout],[13,0,state.layout]);return state.enterScan;},
     SendMessageTimeoutW:(h,msg,wp)=>{state.messages.push({h,msg,wp});return +state.postSuccess;},
     SendInput:(n,b)=>{
       if(b.readUInt32LE(0)===0){
@@ -39,8 +41,7 @@ function setup({className='CustomTerminal',automation=null,pickError=null,proces
       const vk=b.readUInt16LE(8),scan=b.readUInt16LE(10),flags=b.readUInt32LE(12);
       assert.equal(n,2);assert.deepEqual([b.readUInt16LE(48),b.readUInt16LE(50),b.readUInt32LE(52)],[vk,scan,flags|2]);
       state.keyboard.push({vk,scan,flags});state.keys.push(flags===8&&scan===0x1c?13:scan||vk);
-      if(state.shortInput)return 1;
-      return n;
+      return state.onKeyboard?.({vk,scan,flags})??(state.shortInput?1:n);
     },
     OpenProcess:(_a,_i,pid)=>pid,GetProcessTimes:(h,created)=>{created[0]=h===hostPid&&state.hostReplaced?43n:42n;return 1;},
     QueryFullProcessImageNameW:(h,_flags,b,size)=>{const value=`C:\\${h===hostPid?hostName:processName}.exe`;b.write(value,'utf16le');size[0]=value.length;return 1;},
@@ -50,7 +51,7 @@ function setup({className='CustomTerminal',automation=null,pickError=null,proces
     const name=signature.match(/__stdcall (\w+)\(/)[1];assert.ok(functions[name],name);return functions[name];
   }})};
   const worker={async call(method){state.calls.push(method);if(method==='pick'){if(pickError)throw pickError;return automation||{supported:false};}if(method==='focus'&&state.onFocus)return state.onFocus();if(method==='verify'&&state.verify)return state.verify();return true;},dispose(){}};
-  const backend=createBackend({koffi,worker,sleep,sessionAddress});
+  const backend=createBackend({koffi,worker,sleep,sessionAddress,record,clock});
   return {state,backend};
 }
 
@@ -215,4 +216,133 @@ test('retained targets survive independent picks; aliases share a delivery resou
   const {backend,state}=setup({className:'Edit'});const a=await backend.pick();backend.retain(a.id);state.element=20;const b=await backend.pick();backend.retain(b.id);
   assert.equal(backend.hasTarget(a.id),true);assert.equal(backend.hasTarget(b.id),true);assert.notEqual(backend.deliveryInfo(a.id).key,backend.deliveryInfo(b.id).key);
   const alias=await backend.pick();backend.retain(alias.id);assert.equal(backend.deliveryInfo(alias.id).key,backend.deliveryInfo(b.id).key);backend.release(b.id);assert.equal(backend.hasTarget(b.id),false);assert.equal(backend.hasTarget(a.id),true);assert.equal(backend.hasTarget(alias.id),true);backend.release(a.id);backend.release(alias.id);
+});
+
+function terminalFixture(options={}){
+  return setup({processName:'WindowsTerminal',automation:{targetId:'terminal',sessionBound:true,requiresNativeFocus:true},...options});
+}
+
+function enqueue(backend,targetId,options={},timers={}){
+  const queue=new SendQueue(new DeliveryBroker(backend).channel(),timers);
+  const done=new Promise(resolve=>queue.on('state',event=>{
+    if(['completed','stopped','failed'].includes(event.type))resolve(event);
+  }));
+  queue.start({commands:['A'],targetId,enter:true,...options});
+  return {queue,done};
+}
+
+test('foreground last character and Enter share a queue step, with independent timed verifications',async()=>{
+  let now=0,step=0;
+  const records=[],pending=[],submitted=[],waits=[];
+  const {backend,state}=terminalFixture({clock:()=>now,record:event=>records.push(event)});
+  const target=await backend.pick();
+  state.layout=0x12340409;
+  state.verify=()=>{now+=4;return true;};
+  state.onKeyboard=key=>{submitted.push([step,key.flags]);};
+  const {done}=enqueue(backend,target.id,{commands:['AB','CD'],characterInterval:17,interval:71},{
+    setTimer(fn,ms){pending.push({fn,ms});waits.push(ms);return pending.length;},
+  });
+  while(pending.length){
+    const {fn,ms}=pending.shift();step++;now+=ms;fn();
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  const event=await done;
+  assert.equal(event.type,'completed');assert.equal(event.delivery.enterStatus,'windows-input');
+  assert.deepEqual(submitted,[[2,4],[3,4],[3,8],[6,4],[7,4],[7,8]]);
+  assert.deepEqual(waits,[0,0,17,71,0,0,17]);
+  for(const record of records){
+    assert.equal(record.kind,'windows-terminal');assert.equal(record.length,2);
+    assert.equal(record.lastCharToEnterMs,4);assert.equal(record.enterUiaMs,4);
+    assert.equal(record.enterUiaCheck,'passed');assert.equal(record.enterFocusCheck,'passed');
+    assert.equal(record.layoutLanguageId,0x0409);assert.equal(record.enterScan,0x1c);
+    assert.deepEqual([record.bodyExpected,record.bodyInserted,record.enterExpected,record.enterInserted],[4,4,2,2]);
+  }
+  assert.equal(records.length,2);
+});
+
+test('physical Ctrl, Alt, Shift and either Win key held after the body prevent Enter',async()=>{
+  for(const [key,mask] of [[17,1],[18,2],[16,4],[91,8],[92,8]]){
+    const records=[];
+    const {backend,state}=terminalFixture({record:event=>records.push(event)});
+    const target=await backend.pick();
+    state.onKeyboard=()=>{state.held.add(key);};
+    const result=await enqueue(backend,target.id).done;
+    assert.equal(result.type,'failed');
+    assert.deepEqual(result.delivery,{phase:'enter',body:'possible',enterStatus:'pending',reason:'modifiers',modifiers:mask});
+    assert.deepEqual(state.keys,[65]);assert.deepEqual(state.activations,[1]);
+    assert.equal(records[0].enterExpected,undefined);
+    assert.ok(records[0].lastCharToEnterStopMs>=0);
+  }
+});
+
+test('inline Enter stops after any target, UIA, foreground, native focus or layout check fails',async()=>{
+  for(const [mutate,reason] of [
+    [s=>{s.alive=false;},'target'],
+    [()=>{throw new Error('固定会话切换');},'uia'],
+    [s=>{s.foreground=99;},'focus'],
+    [s=>{s.focus=88;},'focus'],
+    [s=>{s.layout=0;},'layout'],
+    [s=>{s.enterScan=0;},'layout'],
+  ]){
+    const {backend,state}=terminalFixture();const target=await backend.pick();
+    state.verify=()=>{if(state.keys.length===1)mutate(state);return true;};
+    const result=await enqueue(backend,target.id).done;
+    assert.equal(result.type,'failed');assert.equal(result.delivery.reason,reason);
+    assert.equal(result.delivery.enterStatus,'pending');
+    assert.deepEqual(state.keys,[65]);assert.deepEqual(state.activations,[1]);
+  }
+});
+
+test('stop during the inline Enter UIA check cancels the attempt before SendInput',async()=>{
+  const records=[];
+  const {backend,state}=terminalFixture({record:event=>records.push(event)});
+  const target=await backend.pick();
+  let finishVerify,enterChecking;
+  const checking=new Promise(resolve=>{enterChecking=resolve;});
+  state.verify=()=>state.keys.length?new Promise(resolve=>{finishVerify=resolve;enterChecking();}):true;
+  const {queue,done}=enqueue(backend,target.id);
+  await checking;
+  const stopped=queue.stop();finishVerify(true);await stopped;
+  const result=await done;
+  assert.equal(result.type,'stopped');assert.equal(result.delivery.enterStatus,'pending');
+  assert.deepEqual(state.keys,[65]);assert.equal(records[0].outcome,'cancelled');
+});
+
+test('short body or Enter batches record uncertainty and are never repeated or repaired',async()=>{
+  for(const [flags,returned] of [[4,1],[8,1],[8,0]]){
+    const records=[];
+    const {backend,state}=terminalFixture({record:event=>records.push(event)});
+    const target=await backend.pick();
+    state.onKeyboard=key=>key.flags===flags?returned:2;
+    const result=await enqueue(backend,target.id,{commands:['AB','EF'],rounds:2}).done;
+    assert.equal(result.type,'failed');assert.equal(result.total,0);
+    assert.equal(result.delivery.reason,returned===0?'input-rejected':'input-incomplete');
+    assert.deepEqual(state.activations,[1]);assert.equal(records.length,1);
+    if(flags===4){
+      assert.equal(result.delivery.body,'uncertain');assert.equal(result.delivery.enterStatus,'pending');
+      assert.deepEqual(state.keys,[65]);assert.equal(records[0].bodyInserted,returned);
+    }else{
+      assert.equal(result.delivery.enterStatus,returned===0?'rejected':'uncertain');assert.equal(result.delivery.body,'possible');
+      assert.deepEqual(state.keys,[65,66,13]);assert.equal(records[0].enterInserted,returned);
+    }
+  }
+});
+
+test('MobaXterm, PuTTY and Edit keep the separate WM_CHAR Enter step in the broker',async()=>{
+  for(const settings of [{className:'CMoTTY',processName:'MoTTY'},{className:'PuTTY',processName:'putty'},{className:'Edit'}]){
+    const {backend,state}=setup(settings);const target=await backend.pick();
+    const tasks=[];
+    const {done}=enqueue(backend,target.id,{}, {setTimer(fn){return tasks.push(fn);}});
+    const messages=[];
+    while(tasks.length){tasks.shift()();await new Promise(resolve=>setImmediate(resolve));messages.push(state.messages.length);}
+    assert.deepEqual(messages,[0,1,2]);assert.deepEqual(state.keys,[]);assert.deepEqual(state.activations,[]);
+    assert.deepEqual(state.messages.map(({h,msg,wp})=>[h,msg,wp]),[[10,0x102,65],[10,0x102,13]]);
+    assert.equal((await done).delivery.enterStatus,'background-message');
+  }
+});
+
+test('diagnostic sink failures do not change foreground delivery',async()=>{
+  const {backend,state}=terminalFixture({record(){throw new Error('log unavailable');}});
+  const target=await backend.pick();const result=await enqueue(backend,target.id).done;
+  assert.equal(result.type,'completed');assert.deepEqual(state.keys,[65,13]);assert.deepEqual(state.activations,[1,99]);
 });

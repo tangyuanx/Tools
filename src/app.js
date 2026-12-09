@@ -28,6 +28,7 @@ function buffer(name,text,extras={}){const normalized=text.replace(/\r\n?/g,'\n'
 let files=[],activeId=null;
 let editorPick=null;
 let target=null,run=null,toastTimer=null,closingId=null,composing=false,picking=false,findMatches=[],findIndex=-1;
+let deliveryStatus=null;
 const settings={enter:true,interval:500,characterInterval:2,repeat:'loop',rounds:10,prefixes:['#','//',';'],theme:'system'};
 try{const saved=JSON.parse(localStorage.getItem('courier-settings')||'{}');if(typeof saved.enter==='boolean')settings.enter=saved.enter;if(Number.isFinite(saved.interval))settings.interval=Math.max(50,Math.min(600000,saved.interval));if(Number.isFinite(saved.characterInterval))settings.characterInterval=Math.max(0,Math.min(1000,saved.characterInterval));if(['count','loop'].includes(saved.repeat))settings.repeat=saved.repeat;if(Number.isFinite(saved.rounds))settings.rounds=Math.max(1,Math.min(100000,saved.rounds));if(Array.isArray(saved.prefixes)&&saved.prefixes.every(x=>typeof x==='string'))settings.prefixes=saved.prefixes;}catch{}
 const narrowScenes=matchMedia('(max-width: 680px)');
@@ -38,9 +39,36 @@ function escaped(s){return s.replaceAll('&','&amp;').replaceAll('<','&lt;').repl
 function changed(f){return f&&f.text!==f.saved;}
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,3600);}
 function status(message){
-  const text=$('statusText');
-  $('commandStatus').hidden=['就绪','待选择目标','未打开文件'].includes(message);
+  const text=$('statusText'),container=$('commandStatus');
+  message=deliveryStatus?.message??message;
+  container.toggleAttribute('data-delivery',Boolean(deliveryStatus?.detail));
+  container.toggleAttribute('data-failed',Boolean(deliveryStatus?.failed));
+  container.hidden=['就绪','待选择目标','未打开文件'].includes(message);
   if(text.textContent!==message)text.textContent=text.title=message;
+}
+
+function showDeliveryResult(event,atEnd){
+  const {type,total,delivery,error}=event;
+  const count=`已投递 ${total} 条`;
+  if(type==='completed'){
+    const result=delivery?.enterStatus==='windows-input'?`已将 ${total} 条命令的 Enter 提交到 Windows 系统输入流`:count;
+    deliveryStatus={message:result+(atEnd?' · 已到末尾':''),detail:Boolean(delivery)};
+  }else if(delivery){
+    const phase={prepare:'准备目标时停止',body:'输入正文时停止',enter:'输入 Enter 时停止',finish:'结束投递时停止'}[delivery.phase];
+    const body={none:'正文尚未投递',possible:'正文可能已进入目标',uncertain:'正文插入结果不确定'}[delivery.body];
+    const enter={pending:'Enter 尚未尝试',rejected:'Enter 已尝试',uncertain:'Enter 插入结果不确定','windows-input':'Enter 已提交到 Windows 系统输入流','background-message':'Enter 已投递到后台输入区'}[delivery.enterStatus];
+    const held=['Ctrl','Alt','Shift','Win'].filter((_,i)=>delivery.modifiers&(1<<i)).join('、');
+    const reason={
+      target:'目标已关闭、替换或不可输入',prepare:'无法准备目标输入区',uia:'页签、窗格或输入区焦点校验失败',
+      focus:'目标已失去前台或输入区焦点',modifiers:held?`${held} 仍按下`:'修饰键仍按下',layout:'无法识别目标键盘的 Enter 扫描码',
+      'input-incomplete':'Windows 接收的按键不完整','input-rejected':'Windows 未接收本次按键','background-permission':'目标权限阻止后台投递',
+      'background-message':'后台投递失败',unexpected:'投递遇到系统错误',
+    }[delivery.reason];
+    deliveryStatus={message:[phase,reason,body,enter,count].filter(Boolean).join(' · '),detail:true,failed:type==='failed'};
+  }else{
+    deliveryStatus={message:[type==='failed'?'投递停止':'已停止',error,count].filter(Boolean).join(' · '),detail:Boolean(error),failed:type==='failed'};
+  }
+  status(deliveryStatus.message);
 }
 
 function renderTarget(){
@@ -516,9 +544,10 @@ async function startSending(repeating=false){if(run||picking||document.querySele
  try{const result=await desktop.start({commands:plan.commands.map(c=>c.text),targetId:target.id,interval:Math.round(settings.interval),characterInterval:Math.round(settings.characterInterval),rounds:repeat==='loop'?'loop':repeat==='count'?Math.round(settings.rounds):1,enter:settings.enter});if(run===current){current.id=result.id;renderControls();}}catch(error){if(run===current){run=null;renderControls();status('发送未开始');}toast(error.message);}
 }
 desktop.onQueue(event=>{const r=run;if(!r||(r.id&&r.id!==event.id))return;r.id=event.id;r.total=event.total;r.paused=event.paused;
+ if(event.type==='started')deliveryStatus=null;
  if(['completed','stopped','failed'].includes(event.type)){run=null;const f=files.find(f=>f.id===r.fileId);
   if(f&&event.type==='completed'&&!r.repeating&&!r.plan.selected){if(r.plan.next!==null){f.exhausted=false;placeCursor(r.plan.next);}else{f.exhausted=true;placeCursor(r.plan.commands[0].start);}}else if(f)placeCursor(r.start,r.end);
-  renderControls();status(event.type==='failed'?`投递停止 · 已完成 ${event.total} 条`:event.type==='stopped'?`已停止 · 已完成 ${event.total} 条`:`已投递 ${event.total} 条${f?.exhausted?' · 已到末尾':''}`);if(event.error)toast(event.error);return;
+  renderControls();showDeliveryResult(event,f?.exhausted);return;
  }
  status(`${event.paused?'已暂停':'正在投递'} · ${event.index+1}/${event.commandCount} 条 · 第 ${event.round}${event.rounds?'/'+event.rounds:''} 轮`);renderControls();
 });

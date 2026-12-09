@@ -106,7 +106,7 @@
           <button id="targetButton" class="target-drag-zone" type="button" title="按住并拖到目标输入区释放绑定" aria-label="发送目标：按住拖到目标输入区"><span class="target-puck" data-icon="crosshair"></span><span class="target-tag">目标</span><span id="targetLabel" class="target-name">按住拖到目标输入区</span></button>
           <button id="targetEdit" class="target-edit-btn" type="button" aria-label="编辑目标备注或查看帮助" aria-haspopup="dialog" aria-controls="targetDialog" title="编辑目标备注或查看帮助" data-icon="edit"></button>
         </div>
-        <span id="commandStatus" class="foot-status" hidden><span id="statusIndicator" class="status-indicator" aria-hidden="true"></span><span id="statusText" role="status" aria-live="polite"></span></span>
+        <span id="commandStatus" class="foot-status" hidden><span id="statusIndicator" class="status-indicator" aria-hidden="true"></span><span id="statusText" role="status" aria-live="polite" aria-atomic="true"></span></span>
         <div class="foot-right">
           <button id="settingsButton" class="foot-link" type="button" aria-haspopup="dialog" aria-controls="settingsDialog" title="打开发送设置"><span data-icon="preferences"></span>发送设置</button>
           <span class="editor-metadata"><span id="positionText">行 1，列 1</span><span id="selectionText" hidden></span></span>

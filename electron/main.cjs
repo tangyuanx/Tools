@@ -145,7 +145,8 @@ app.whenReady().then(async()=>{
     await updates.start();
   }
   await startUpdates(new Updates({...updateOptions,updater,packaged:app.isPackaged}));
-  backend=createBackend();broker=new DeliveryBroker(backend);queue=new SendQueue(broker.channel());
+  const deliveryLog=process.platform==='win32'?require('./native/windows-delivery-log.cjs').createDeliveryLog(store):null;
+  backend=createBackend({record:deliveryLog?.record});broker=new DeliveryBroker(backend);queue=new SendQueue(broker.channel());
   schedules=new ScheduleManager({backend,broker,file:scheduleFile});await schedules.load();
   queue.on('state',state=>{emit('desktop:queue',state);emitToolActivity();});
   schedules.on('state',state=>{emit('desktop:schedules',state);emitToolActivity();});
@@ -380,6 +381,7 @@ app.whenReady().then(async()=>{
     try{
       cancelPick();
       await Promise.all([queue.stop(),schedules.stopAll(),saveWindow().catch(error=>console.warn('无法保存窗口位置',error.code))]);
+      await deliveryLog?.flush();
       await saveSession(sessionFile,files,activeId);
       if(log.state.active)await log.request('stop');
       if(installing)await updates.install();

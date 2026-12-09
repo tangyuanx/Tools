@@ -530,12 +530,14 @@ try{
       ipcMain.removeHandler(key);
       ipcMain.handle(key,async(event,...args)=>({ok:true,value:await fn(...args)}));
     }
-    function send(type,paused=false){
+    function send(type,paused=false,detail={}){
       window.webContents.send('desktop:queue',{
         type,paused,id:'suite-run',total:0,index:0,round:1,
         commandCount:queued.commands.length,rounds:queued.rounds==='loop'?null:queued.rounds,
+        ...detail,
       });
     }
+    window.suiteFinishSend=(type,detail)=>send(type,false,detail);
     handle('pick',options=>{
       if(options?.scope==='schedule')return new Promise(resolve=>{schedulePick=resolve;});
       if(++pickCount===1)return new Promise(resolve=>{firstPick=resolve;});
@@ -625,6 +627,50 @@ try{
   assert.equal(await progress.isHidden(),true);
   assert.match(await footer.locator('#statusText').textContent(),/已停止/);
   await page.locator('#toast').waitFor({state:'hidden'});
+
+  const deliveryStatus=footer.locator('#statusText');
+  const finishSend=(type,detail)=>desktop.evaluate(({BrowserWindow},[event,result])=>
+    BrowserWindow.getAllWindows()[0].suiteFinishSend(event,result),[type,detail]);
+  async function assertDeliveryStatus(pattern){
+    await page.waitForFunction(([id,source])=>new RegExp(source).test(document.querySelector(id).textContent),['#statusText',pattern.source]);
+    const text=await deliveryStatus.textContent();
+    assert.equal(await deliveryStatus.getAttribute('title'),text);
+    assert.equal(await deliveryStatus.getAttribute('aria-atomic'),'true');
+    assert.match(await deliveryStatus.ariaSnapshot(),pattern);
+    if(await deliveryStatus.evaluate(el=>el.parentElement.hasAttribute('data-delivery'))){
+      assert.equal(await deliveryStatus.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.scrollHeight<=el.clientHeight),true);
+    }
+    return text;
+  }
+  await resize(820,680);
+  if(await page.locator('html').getAttribute('data-theme')!=='light')await page.locator('#themeButton').click();
+  await send.click();
+  await assertDeliveryStatus(/正在投递/);
+  await finishSend('failed',{delivery:{phase:'enter',body:'possible',enterStatus:'pending',reason:'modifiers',modifiers:1}});
+  const blocked=await assertDeliveryStatus(/输入 Enter 时停止 · Ctrl 仍按下 · 正文可能已进入目标 · Enter 尚未尝试/);
+  await sendSettings.click();
+  await settingsDialog.getByRole('button',{name:'完成'}).click();
+  await page.locator('#toast').waitFor({state:'hidden'});
+  await collector.click();await command.click();
+  await dragTarget();await page.mouse.up();
+  await target.getByText('测试终端 · 用于验证长窗口名称截断的测试会话').waitFor();
+  await page.locator('#toast').waitFor({state:'hidden'});
+  assert.equal(await deliveryStatus.textContent(),blocked);
+  await page.mouse.move(0,0);
+  await screenshot('delivery-enter-blocked-820-light');
+
+  await resize(560,640);
+  if(await page.locator('html').getAttribute('data-theme')!=='dark')await page.locator('#themeButton').click();
+  await send.click();
+  await assertDeliveryStatus(/正在投递/);
+  await finishSend('failed',{delivery:{phase:'enter',body:'possible',enterStatus:'uncertain',reason:'input-incomplete'}});
+  await assertDeliveryStatus(/Windows 接收的按键不完整 · 正文可能已进入目标 · Enter 插入结果不确定/);
+  await page.mouse.move(0,0);
+  await screenshot('delivery-enter-short-560-dark');
+  await send.click();
+  await assertDeliveryStatus(/正在投递/);
+  await finishSend('completed',{total:2,delivery:{phase:'finish',body:'possible',enterStatus:'windows-input',reason:'none'}});
+  await assertDeliveryStatus(/已将 2 条命令的 Enter 提交到 Windows 系统输入流/);
 
   for(const width of [560,600,640,740,1080]){
     await resize(width,width===1080?720:width===740?660:640);
@@ -2225,7 +2271,7 @@ try{
   assert.deepEqual(errors,[]);
   console.log('Ctrl+K catalog: all five tools, pin/unpin, keyboard navigation and both themes passed.');
   console.log('Version and update: automatic non-focus reminder, five tools, reminders, cancellation, stage retries, safe close and install confirmation passed.');
-  console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag and queue controls, and five viewport widths in both themes passed.');
+  console.log('Cmd Send anchors, document IPC, search, scenes, settings, drag, queue controls, persistent delivery status, and five viewport widths in both themes passed.');
   console.log('Schedules cards, group IPC and task moves, both command pickers, draft restoration, and five viewport widths in both themes passed.');
   console.log('Log Collector anchors, metrics, background activity, saved-log rename, directory actions, and four viewport widths in both themes passed.');
   console.log('Target buttons at 560 px:',JSON.stringify(targetMeasurements));

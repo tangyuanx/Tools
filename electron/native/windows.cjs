@@ -2,7 +2,7 @@
 const {AutomationWorker}=require('./windows-uia.cjs');
 const {randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
-function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sleep=delay,sessionAddress=null}={}){
+function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sleep=delay,sessionAddress=null,clock=()=>performance.now(),record=()=>{}}={}){
   const user=koffi.load('user32.dll'),kernel=koffi.load('kernel32.dll');
   const POINT=koffi.struct('CmdWinPoint',{x:'int32_t',y:'int32_t'});
   const RECT=koffi.struct('CmdWinRect',{left:'int32_t',top:'int32_t',right:'int32_t',bottom:'int32_t'});
@@ -179,7 +179,9 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     // A page drop may be outside the terminal's own input rectangle. This
     // metadata is never used to click/focus a background terminal.
     if(terminal){const r={};if(!api.clientRect(element,r)||r.right<=r.left||r.bottom<=r.top)throw new Error('目标会话输入区已不可用');if(!contains(r,local)){local.x=Math.floor((r.left+r.right)/2);local.y=Math.floor((r.top+r.bottom)/2);}}
-    const t={id,element,window,pid,thread,className,created:processInfo.created,host:{...hostId,created:hostInfo.created,className:text(window,api.className)},terminal,consoleWindow,background,automation,point:local,epoch:0,inputFocus:null};
+    const kind=terminal?(/^MobaXterm(?:_|$)/i.test(hostInfo.name)||/^CMoTTY$/i.test(className)?'moba':'putty')
+      :background?'edit':consoleWindow?'classic-console':/^WindowsTerminal$/i.test(hostInfo.name)?'windows-terminal':automation?'uia':'foreground';
+    const t={id,element,window,pid,thread,className,created:processInfo.created,host:{...hostId,created:hostInfo.created,className:text(window,api.className)},terminal,consoleWindow,background,automation,kind,point:local,epoch:0,inputFocus:null};
     if(!background&&!automation)clientPoint(t);
     targets.set(id,t);
     try{validate(id);if(automation)await worker.call('commit',{targetId:automation.targetId});}catch(error){drop(id);throw error;}
@@ -192,7 +194,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     }
     return {id,name:displayName(hostInfo.name),title,sessionName,sessionKey,...(endpoint?{sessionAddress:endpoint.address,sessionPort:endpoint.port}:{}),detail:terminal?`${className} · ${processInfo.name}`:automation?.detail||className,strategy:terminal?'后台终端输入':background?'后台文本输入':automation?.sessionBound?'固定页签聚焦输入':automation?'具体控件聚焦输入':'所选区域聚焦输入',verified:false};
   }
-  function keyPair(scan,flags){
+  function keyPair(scan,flags,delivery){
     const bytes=Buffer.alloc(80);
     for(let i=0;i<2;i++){
       const offset=i*40;
@@ -200,55 +202,158 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       bytes.writeUInt16LE(scan,offset+10);
       bytes.writeUInt32LE(flags|(i===1?2:0),offset+12);
     }
-    if(api.input(2,bytes,40)!==2)throw new Error('投递未完成，可能存在权限限制；已停止且不会自动重试');
+    const enter=flags===8,previousBody=delivery?.body;
+    if(delivery){
+      if(enter){
+        delivery.enterStatus='uncertain';delivery.enterExpected=2;
+        if(delivery.lastCharacterAt!==undefined)delivery.lastCharToEnterMs=clock()-delivery.lastCharacterAt;
+      }else{
+        delivery.body='uncertain';delivery.bodyExpected=(delivery.bodyExpected||0)+2;
+      }
+      delivery.reason='input-incomplete';
+    }
+    const inserted=api.input(2,bytes,40);
+    if(delivery){
+      if(enter)delivery.enterInserted=inserted;
+      else delivery.bodyInserted=(delivery.bodyInserted||0)+inserted;
+      if(inserted===0){
+        if(enter)delivery.enterStatus='rejected';else delivery.body=previousBody;
+        delivery.reason='input-rejected';
+      }
+    }
+    if(inserted!==2)throw new Error('投递未完成，可能存在权限限制；已停止且不会自动重试');
+    if(delivery){
+      if(enter)delivery.enterStatus='windows-input';else delivery.body='possible';
+      delivery.reason='none';
+    }
   }
-  function modifiers(){return [16,17,18,91,92].some(key=>(api.key(key)&0x8000)!==0);}
-  async function send(id,char){
-    const t=validate(id),epoch=t.epoch;
-    if(t.background){for(const unit of Array.from({length:char?.length||1},(_,i)=>char?char.charCodeAt(i):13)){const result=[0];if(!api.post(t.element,0x0102,unit,1,0x0002|0x0020,300,result)){const error=api.error();throw new Error(error===5?'后台投递被目标权限阻止，请以与目标相同的权限运行；已停止且不会重试':`后台投递失败（系统错误 ${error}），已停止且不会重试`);}}}
-    else{
-      if(t.automation)await worker.call('verify',{targetId:t.automation.targetId});
-      if(t.epoch!==epoch)throw new Error('发送已取消');
-      validate(id);
+  // Bit order is part of the diagnostic format: Ctrl, Alt, Shift, Win.
+  function modifiers(){
+    const down=key=>(api.key(key)&0x8000)!==0;
+    return Number(down(17))|Number(down(18))<<1|Number(down(16))<<2|Number(down(91)||down(92))<<3;
+  }
+  function validateDelivery(id,delivery){
+    try{return validate(id);}catch(error){if(delivery)delivery.reason='target';throw error;}
+  }
+  function recordCheck(delivery,kind,status,started){
+    if(!delivery)return;
+    const elapsed=clock()-started;
+    delivery[kind+'Check']=status;
+    delivery[kind+'Ms']=(delivery[kind+'Ms']||0)+elapsed;
+    delivery[kind+'Checks']=(delivery[kind+'Checks']||0)+1;
+    if(delivery.phase==='enter'){
+      const prefix=kind==='uia'?'enterUia':'enterFocus';
+      delivery[prefix+'Check']=status;delivery[prefix+'Ms']=elapsed;
+    }
+  }
+  async function verifyAutomation(t,delivery){
+    const started=clock();
+    try{await worker.call('verify',{targetId:t.automation.targetId});}
+    catch(error){if(delivery)delivery.reason='uia';recordCheck(delivery,'uia','failed',started);throw error;}
+    recordCheck(delivery,'uia','passed',started);
+  }
+  function verifyFocus(t,delivery){
+    const started=clock();
+    try{
       if(!t.automation||t.automation.requiresNativeFocus)checkNativeFocus(t);
       if(!same(api.foreground(),t.window))throw new Error('目标窗口已失去焦点，已停止投递');
-      if(modifiers())throw new Error('检测到修饰键按下，已停止投递');
-      if(char){for(let i=0;i<char.length;i++)keyPair(char.charCodeAt(i),4);}
-      else{
-        // Terminals can filter a virtual-key event with a zero scan code.
-        // Map VK_RETURN to the main Enter key (MAPVK_VK_TO_VSC).
-        const scan=api.mapKey(0x0d,0,api.layout(t.focusThread||t.thread));
-        if(!scan)throw new Error('无法识别目标键盘的回车键，已停止投递');
-        keyPair(scan,8);
+    }catch(error){if(delivery)delivery.reason='focus';recordCheck(delivery,'focus','failed',started);throw error;}
+    recordCheck(delivery,'focus','passed',started);
+  }
+  function sendBackground(t,char,delivery){
+    for(let i=0;i<(char?.length||1);i++){
+      if(delivery){
+        if(char)delivery.body='uncertain';else delivery.enterStatus='uncertain';
+        delivery.reason='background-message';
+      }
+      const result=[0];
+      if(!api.post(t.element,0x0102,char?char.charCodeAt(i):13,1,0x0002|0x0020,300,result)){
+        const error=api.error();
+        if(delivery&&error===5)delivery.reason='background-permission';
+        throw new Error(error===5?'后台投递被目标权限阻止，请以与目标相同的权限运行；已停止且不会重试':`后台投递失败（系统错误 ${error}），已停止且不会重试`);
+      }
+      if(delivery){
+        if(char)delivery.body='possible';else delivery.enterStatus='background-message';
+        delivery.reason='none';
       }
     }
   }
+  async function send(id,char,delivery,last){
+    if(delivery)delivery.phase=char?'body':'enter';
+    const t=validateDelivery(id,delivery),epoch=t.epoch;
+    if(t.background){
+      if(!char&&delivery?.lastCharacterAt!==undefined)delivery.lastCharToEnterMs=clock()-delivery.lastCharacterAt;
+      sendBackground(t,char,delivery);
+    }else{
+      if(t.automation)await verifyAutomation(t,delivery);
+      if(t.epoch!==epoch)throw new Error('发送已取消');
+      validateDelivery(id,delivery);
+      verifyFocus(t,delivery);
+      // Map VK_RETURN to the main Enter key (MAPVK_VK_TO_VSC). A zero
+      // scan code can be filtered by terminals.
+      const layout=char?null:api.layout(t.focusThread||t.thread);
+      const scan=layout?api.mapKey(0x0d,0,layout):0;
+      if(delivery&&!char){
+        // HKL's low word is the language ID. Keep the device handle out.
+        try{delivery.layoutLanguageId=Number(BigInt(pointer(layout))&0xffffn);}catch{}
+        delivery.enterScan=scan;
+      }
+      const held=modifiers();
+      if(delivery)delivery.modifiers=held;
+      if(held){if(delivery)delivery.reason='modifiers';throw new Error('检测到修饰键按下，已停止投递');}
+      if(char){for(let i=0;i<char.length;i++)keyPair(char.charCodeAt(i),4,delivery);}
+      else{
+        if(!scan){if(delivery)delivery.reason='layout';throw new Error('无法识别目标键盘的回车键，已停止投递');}
+        keyPair(scan,8,delivery);
+      }
+    }
+    if(last&&delivery)delivery.lastCharacterAt=clock();
+  }
   return {
     retain(id){const t=validate(id);t.refs=(t.refs||0)+1;},release(id){const t=targets.get(id);if(t&&--t.refs<=0)drop(id);},
-    deliveryInfo(id){const t=validate(id);return {key:`${t.pid}:${t.created}:${pointer(t.element)}:${t.className}`,background:t.background};},
+    createDelivery(id,length,enter){return {kind:targets.get(id)?.kind||'unknown',length,enter,phase:'prepare',body:'none',enterStatus:enter?'pending':'disabled',reason:'none'};},
+    recordDelivery(delivery,outcome){
+      if(delivery.phase==='enter'&&delivery.enterStatus==='pending'&&delivery.lastCharacterAt!==undefined){
+        delivery.lastCharToEnterStopMs=clock()-delivery.lastCharacterAt;
+      }
+      record({...delivery,outcome});
+    },
+    deliveryInfo(id,delivery){const t=validateDelivery(id,delivery);return {key:`${t.pid}:${t.created}:${pointer(t.element)}:${t.className}`,background:t.background};},
     hasTarget:id=>targets.has(id),setExcludedPids:pids=>{excluded=new Set([process.pid,...pids]);},permission:()=>true,mouseDown:()=>(api.key(1)&0x8000)!==0,escapeDown:()=>(api.key(27)&0x8000)!==0,pick,pointerHit,
-    async prepare(id){
-      const t=validate(id);if(t.background)return {background:true};const previous=api.foreground(),epoch=t.epoch;
+    async prepare(id,delivery){
+      const t=validateDelivery(id,delivery);if(t.background)return {background:true};const previous=api.foreground(),epoch=t.epoch;
       try{
         const deadline=Date.now()+2000;
-        while(modifiers()){if(t.epoch!==epoch||Date.now()>deadline)throw new Error('请先松开修饰键，再重新发送');await sleep(20);}
+        for(let held;(held=modifiers());){
+          if(delivery)delivery.modifiers=held;
+          if(t.epoch!==epoch)throw new Error('发送已取消');
+          validateDelivery(id,delivery);
+          if(Date.now()>deadline){if(delivery)delivery.reason='modifiers';throw new Error('请先松开修饰键，再重新发送');}
+          await sleep(20);
+        }
+        if(delivery)delivery.modifiers=0;
         if(t.epoch!==epoch)throw new Error('发送已取消');
-        await activate(t,epoch);validate(id);
+        validateDelivery(id,delivery);
+        await activate(t,epoch);validateDelivery(id,delivery);
         if(t.automation){
           await worker.call('focus',{targetId:t.automation.targetId});await sleep(70);
-          await worker.call('verify',{targetId:t.automation.targetId});
+          await verifyAutomation(t,delivery);
         }
         if(!t.automation||t.automation.requiresNativeFocus){
           await focusNative(t,epoch);
-          if(t.automation)await worker.call('verify',{targetId:t.automation.targetId});
+          if(t.automation)await verifyAutomation(t,delivery);
         }
         if(t.epoch!==epoch||!same(api.foreground(),t.window))throw new Error('无法聚焦指定输入区，未发送任何内容');
-        validate(id);
-        return {previous};
-      }catch(error){if(api.valid(previous)&&pointer(api.foreground())===pointer(t.window))api.activate(previous);throw error;}
+        validateDelivery(id,delivery);
+        return {previous,inlineEnter:true};
+      }catch(error){
+        if(delivery?.reason==='none')delivery.reason='prepare';
+        if(api.valid(previous)&&pointer(api.foreground())===pointer(t.window))api.activate(previous);
+        throw error;
+      }
     },
-    character(id,char){return send(id,char);},enter(id){return send(id,null);},
-    finish(id,context){const t=targets.get(id);if(t){t.epoch++;t.inputFocus=null;}if(t&&context?.previous&&api.valid(context.previous)&&pointer(api.foreground())===pointer(t.window))api.activate(context.previous);},dispose(){worker.dispose();targets.clear();},
+    character(id,char,delivery,last){return send(id,char,delivery,last);},enter(id,delivery){return send(id,null,delivery);},
+    finish(id,context,{failed=false}={}){const t=targets.get(id);if(t){t.epoch++;t.inputFocus=null;}if(!failed&&t&&context?.previous&&api.valid(context.previous)&&pointer(api.foreground())===pointer(t.window))api.activate(context.previous);},dispose(){worker.dispose();targets.clear();},
   };
 }
 module.exports={createBackend};

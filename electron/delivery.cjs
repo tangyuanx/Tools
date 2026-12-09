@@ -23,23 +23,32 @@ class DeliveryBroker {
   channel({onWait,onActive}={}){
     const backend=this.backend,broker=this;let current=null;
     const calls=new Set();
-    const track=fn=>{const promise=Promise.resolve().then(fn);calls.add(promise);promise.finally(()=>calls.delete(promise)).catch(()=>{});return promise;};
+    const track=fn=>{
+      const ticket=current;
+      const promise=Promise.resolve().then(()=>{
+        if(ticket?.closed)throw new Error('发送已取消');
+        return fn();
+      });
+      calls.add(promise);promise.finally(()=>calls.delete(promise)).catch(()=>{});return promise;
+    };
     return {
       hasTarget:id=>backend.hasTarget(id),
-      async prepare(id){
+      createDelivery:(...args)=>backend.createDelivery?.(...args),
+      recordDelivery:(...args)=>backend.recordDelivery?.(...args),
+      async prepare(id,delivery){
         if(current)throw new Error('此发送通道尚未结束');
-        const info=backend.deliveryInfo(id),controller=new AbortController();
+        const info=backend.deliveryInfo(id,delivery),controller=new AbortController();
         let settle;const t={id,controller,closed:false,native:false,context:null,release:null,ready:new Promise(r=>settle=r),done:null};current=t;
         try{
           t.release=await broker.acquire(['target:'+info.key,...(info.background?[]:['foreground'])],controller.signal,onWait);
           if(t.closed)throw new Error('发送已取消');
-          onActive?.();t.native=true;t.context=await backend.prepare(id);
+          onActive?.();t.native=true;t.context=await backend.prepare(id,delivery);
           if(t.closed)throw new Error('发送已取消');
-          return {ticket:t};
+          return {ticket:t,inlineEnter:t.context?.inlineEnter};
         }finally{settle();}
       },
-      character:(id,c)=>track(()=>backend.character(id,c)),enter:id=>track(()=>backend.enter(id)),
-      finish(id,context){
+      character:(...args)=>track(()=>backend.character(...args)),enter:(...args)=>track(()=>backend.enter(...args)),
+      finish(id,context,options){
         const t=context?.ticket||current;if(!t)return Promise.resolve();if(t.done)return t.done;
         t.closed=true;t.controller.abort();
         t.done=(async()=>{
@@ -47,9 +56,9 @@ class DeliveryBroker {
           try{
             // Invalidate an in-flight native prepare/verify before waiting for
             // it. Never touch the native target if this channel only queued.
-            if(t.native){finishedContext=t.context;try{await backend.finish(id,t.context);}catch(e){error=e;}}
+            if(t.native){finishedContext=t.context;try{await backend.finish(id,t.context,options);}catch(e){error=e;}}
             await t.ready;await Promise.allSettled([...calls]);
-            if(t.native&&t.context&&t.context!==finishedContext)try{await backend.finish(id,t.context);}catch(e){error||=e;}
+            if(t.native&&t.context&&t.context!==finishedContext)try{await backend.finish(id,t.context,options);}catch(e){error||=e;}
             if(error)throw error;
           }finally{t.release?.();if(current===t)current=null;}
         })();return t.done;
