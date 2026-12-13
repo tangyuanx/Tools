@@ -14,9 +14,9 @@ function workerCommand({packaged,resources,root,python=process.env.TOOLS_PYTHON}
 }
 
 class LogWorker extends EventEmitter{
-  constructor({command,config,launch=spawn}){
+  constructor({command,config,isolated=false,launch=spawn}){
     super();
-    Object.assign(this,{command,config,launch});
+    Object.assign(this,{command,config,isolated,launch});
     this.pending=new Map();
     this.sequence=0;
     this.child=null;
@@ -34,7 +34,7 @@ class LogWorker extends EventEmitter{
   connect(){
     if(!this.command||this.closed||this.child)return;
     this.update({stage:'connecting',active:false,busy:false});
-    const child=this.launch(this.command.file,[...this.command.args,'--config',this.config],{
+    const child=this.launch(this.command.file,[...this.command.args,'--config',this.config,...(this.isolated?['--isolated']:[])],{
       windowsHide:true,stdio:['pipe','pipe','pipe'],
     });
     this.child=child;

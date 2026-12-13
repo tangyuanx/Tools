@@ -53,7 +53,7 @@ export function initChecksum(view, { copy }) {
   get('hashClearBtn').addEventListener('click', () => setText(''));
   get('hashSampleBtn').addEventListener('click', () => setText('ifconfig eth0 192.168.1.100'));
   for (const row of view.querySelectorAll('.conv-kv')) {
-    row.addEventListener('click', () => void copy(row.querySelector('code').textContent));
+    row.addEventListener('click', () => void copy(row.querySelector('code').textContent, row));
   }
   void compute();
 }

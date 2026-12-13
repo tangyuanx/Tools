@@ -31,7 +31,6 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     commandsField.value=prefix+commands.join('\n');
     updateCommandCount();
     error();
-    toast(action==='append'?`已追加 ${commands.length} 条指令`:`已替换为 ${commands.length} 条指令`);
   }
   function pickedCommands(){
     return [...$('schedulePickList').querySelectorAll('.schedule-pick-command:checked')].map(input=>input.value);
@@ -225,7 +224,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
         if(unbound)throw new Error(`「${unbound.name}」请先绑定发送目标`);
         for(const job of members)jobs=await desktop.scheduleAction(job.id,action);
       }
-      if(action==='delete'){$('scheduleGroupForm').hidden=true;groupEditId=null;}toast(action==='start'?'组内任务已开启':action==='pause'?'组内任务已暂停':'分组已删除，任务已移到未分组');}
+      if(action==='delete'){$('scheduleGroupForm').hidden=true;groupEditId=null;}}
     catch(e){if(action==='delete')groupError(e.message);else error(e.message);toast(e.message);}finally{busy=false;render();}
   }
   function clearDrop(){dropPosition=null;for(const node of $('scheduleList').querySelectorAll('.drop-before,.drop-after,.drop-group'))node.classList.remove('drop-before','drop-after','drop-group');}
@@ -323,7 +322,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     const job=jobs.find(j=>j.id===id),state=$('scheduleState');
     state.hidden=!job;state.textContent=job?(statuses[job.status]||job.status):'';
     state.dataset.status=job?.status||'';
-    const count=jobs.filter(j=>j.enabled).length;$('scheduleActiveCount').textContent=String(count);$('scheduleActiveCount').hidden=!count;
+    const count=jobs.filter(j=>j.enabled).length;$('scheduleActiveCount').textContent=String(count);$('scheduleActiveCount').hidden=!count;$('optionsActiveDot').hidden=!count&&$('repeatButton').getAttribute('aria-pressed')!=='true';
     for(const group of [{id:null,name:'未分组'},...groups]){
       const members=jobs.filter(j=>(j.groupId||null)===group.id);
       const section=document.createElement('section');section.className='schedule-group';section.dataset.group=group.id||'';section.setAttribute('aria-label',group.name);
@@ -364,7 +363,6 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
       if(result?.cancelled)return;
       if(scheduleId){
         jobs=result.jobs;target=result.target;
-        toast(result.paused?'目标已更新，任务已暂停':'目标已更新');
       }else target=result;
     }catch(e){error(e.message);}finally{picking=false;renderTarget();render();}
   }
@@ -425,7 +423,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     if((!id||start)&&!target){error('请拖动选择发送目标');$('scheduleTarget').focus();return;}
     const value={...(id?{id}:{}),name:$('scheduleName').value,commands,targetId:target?.id,targetAlias:target?.alias,groupId:$('scheduleGroup').value||null,mode:once?'once':'countdown',periodMs:once?5000:periodMs,at,enter:$('scheduleEnter').checked,commandInterval:Number($('scheduleCommandInterval').value),characterInterval:Number($('scheduleCharacterInterval').value),start};
     busy=true;$('scheduleSave').disabled=true;$('scheduleStart').disabled=true;render();
-    try{const previous=new Set(jobs.map(j=>j.id));jobs=await desktop.saveSchedule(value);id=id||jobs.find(j=>!previous.has(j.id))?.id;collapsedGroups.delete(value.groupId);toast(start?'定时任务已启动':'已保存');}
+    try{const previous=new Set(jobs.map(j=>j.id));jobs=await desktop.saveSchedule(value);id=id||jobs.find(j=>!previous.has(j.id))?.id;collapsedGroups.delete(value.groupId);}
     catch(e){error(e.message);}finally{busy=false;$('scheduleSave').disabled=false;$('scheduleStart').disabled=false;render();}
   });
   desktop.onSchedules?.(value=>{jobs=value;render();});desktop.onScheduleGroups?.(value=>{if(JSON.stringify(value)===JSON.stringify(groups))return;groups=value;groupOptions();render();});groupOptions();render();

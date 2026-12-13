@@ -57,7 +57,7 @@ export function initUpdates({desktop,showDialog,toast}){
     $('updateReleasePage').hidden=!(phase==='error'||!supported&&version);
     $('cardUpdatePage').hidden=phase!=='error';
     for(const id of ['cancelUpdateDownload','cardUpdateCancel'])$(id).hidden=phase!=='downloading';
-    text('closeUpdate',phase==='downloading'?'收起':'关闭');
+
 
     const showProgress=phase==='downloading'||phase==='installing';
     for(const id of ['updateProgress','updateCardProgress']){
@@ -73,7 +73,7 @@ export function initUpdates({desktop,showDialog,toast}){
     const firstNote=$('updateNotes').querySelector('li,p');
     const summary=firstNote?.textContent.trim()||'更新说明可在详情中查看。';
 
-    card.hidden=!supported||!version||collapsedVersion===availableVersion||
+    card.hidden=dialog.open||!supported||!version||collapsedVersion===availableVersion||
       !automaticNotice||phase==='checking'||phase==='current'||
       phase==='available'&&Boolean(reminder)||phase==='error'&&errorStage==='check';
     text('updateCardTitle',phase==='error'?`${version} ${errorLabels[errorStage]}失败`:status);
@@ -100,6 +100,7 @@ export function initUpdates({desktop,showDialog,toast}){
   }
   function open(){
     showDialog('updateDialog');
+    render();
     if(['idle','current'].includes(state.phase))void act(()=>desktop.checkUpdate());
   }
   function collapse(){
@@ -122,7 +123,7 @@ export function initUpdates({desktop,showDialog,toast}){
   $('closeUpdate').addEventListener('click',()=>dialog.close());
   dialog.addEventListener('close',()=>{
     if(dialog.open)return;
-    if(state.phase==='downloading')collapse();
+    render();
     if(!document.querySelector('dialog[open]'))badge.focus({preventScroll:true});
   });
   $('checkUpdate').addEventListener('click',()=>void act(()=>desktop.checkUpdate()));

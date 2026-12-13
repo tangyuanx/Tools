@@ -37,7 +37,7 @@ def read_settings(file):
 
 class Collector:
     def __init__(self, config, changed, *, bind=bind_handle, discover=discover_logs,
-                 validate_session=validate, clock=time.monotonic):
+                 validate_session=validate, clock=time.monotonic, isolated=False):
         self.config = config
         self.changed = changed
         self.bind_handle = bind
@@ -53,9 +53,10 @@ class Collector:
         self.busy = False
         self.retryable = False
         legacy = Path(os.environ.get('APPDATA', Path.home())) / 'LogCollector' / 'config.json'
-        fallback = read_settings(legacy).get('output') if os.name == 'nt' else None
+        fallback = read_settings(legacy).get('output') if os.name == 'nt' and not isolated else None
         output = read_settings(config).get('output') or fallback
-        self.output = Path(output) if isinstance(output, str) and output else Path.home() / 'Documents' / 'LogCollector'
+        default_output = config.parent / 'logs' if isolated else Path.home() / 'Documents' / 'LogCollector'
+        self.output = Path(output) if isinstance(output, str) and output else default_output
 
     def snapshot(self):
         return {

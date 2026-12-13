@@ -14,8 +14,8 @@ export function validCommand(raw,prefixes=['#','//',';']) {
 export function scenesOf(text) {
   return linesOf(text).flatMap(l=>{const name=sceneName(l.raw);return name?[{name,start:l.start,index:l.index}]:[];});
 }
-export function sendPlan(text,start,end,prefixes=['#','//',';'],exhausted=false) {
-  const lines=linesOf(text),selected=start!==end;
+export function sendPlan(text,start,end,prefixes=['#','//',';'],exhausted=false,lines=linesOf(text)) {
+  const selected=start!==end;
   if(selected) return {selected,commands:lines.filter(l=>l.start<end&&l.end>start&&validCommand(l.raw,prefixes)).map(l=>({text:text.slice(Math.max(start,l.start),Math.min(end,l.end)).replace(/\r$/,''),start:l.start,index:l.index})).filter(c=>c.text.trim()),next:null};
   if(exhausted)return {selected:false,commands:[],next:null,atEnd:true};
   const index=lines.findLastIndex(l=>l.start<=start),command=lines.slice(Math.max(0,index)).find(l=>validCommand(l.raw,prefixes));

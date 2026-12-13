@@ -99,6 +99,6 @@ jobs:
           else
             gh release create "$TAG" release/* \
               --target "$GITHUB_SHA" \
-              --title "工具工作台 $TAG" \
+              --title "三级包 $TAG" \
               --notes-file "docs/releases/$TAG.md"
           fi

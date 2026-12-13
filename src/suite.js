@@ -10,10 +10,7 @@ const tools=[
   {id:'radix',name:'进制转换',english:'Radix & ASCII',group:'常用效率',aliases:'开发换算',description:'十进制 / 十六进制 / 二进制 / 八进制 / ASCII 互转与位翻转',icon:'radixTool'},
   {id:'checksum',name:'校验与编码',english:'Checksum & Codec',group:'常用效率',aliases:'开发换算',description:'SHA-256 / SHA-1 / Base64 / Hex 实时计算',icon:'checksumTool'},
 ];
-const MAX_PINNED=6;
-const PINNED_KEY='tools-suite-pinned';
-const PINNED_MIGRATION_KEY='tools-suite-pinned-offline-tools';
-const DRAWER_KEY='tools-suite-drawer';
+const ORDER_KEY='tools-suite-pinned';
 const $=id=>document.getElementById(id);
 
 function readPreference(key,fallback){
@@ -23,242 +20,129 @@ function savePreference(key,value){
   try{localStorage.setItem(key,JSON.stringify(value));}catch{}
 }
 
-export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHelp,showSettings,platform,toolActivity}){
-  const shell=document.querySelector('.suite-shell');
-  const sheetWrap=document.querySelector('.sheet-wrap');
-  const rail=$('navRail');
-  const drawerToggle=$('drawerToggle');
-  const scrim=$('drawerScrim');
-  const wide=matchMedia('(min-width: 980px)');
+export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHelp,platform,toolActivity}){
   const shortcuts=$('toolShortcuts');
   const catalog=$('toolCatalog');
   const search=$('toolSearch');
   const listing=$('toolCatalogList');
   const empty=$('toolCatalogEmpty');
-  const catalogTriggers=[$('titleSwitcher'),$('toolCatalogButton')];
-  const shortcut=platform==='darwin'?'⌘K':'Ctrl+K';
   const toolIds=tools.map(tool=>tool.id);
-  const savedPins=readPreference(PINNED_KEY,toolIds);
-  let pinnedIds=Array.isArray(savedPins)?[...new Set(savedPins)].filter(id=>toolIds.includes(id)).slice(0,MAX_PINNED):toolIds;
-  if(!pinnedIds.length)pinnedIds=toolIds;
-  if(!readPreference(PINNED_MIGRATION_KEY,false)){
-    // Append the new defaults once, preserving the existing rail order and any legacy unpins.
-    const offlineIds=['timestamp','radix','checksum'];
-    if(!pinnedIds.some(id=>offlineIds.includes(id))){
-      pinnedIds=[...pinnedIds,...offlineIds].slice(0,MAX_PINNED);
-      savePreference(PINNED_KEY,pinnedIds);
-    }
-    savePreference(PINNED_MIGRATION_KEY,true);
-  }
-  let drawerOpen=readPreference(DRAWER_KEY,false)===true;
+  const savedOrder=readPreference(ORDER_KEY,[]);
+  let order=[...new Set([...(Array.isArray(savedOrder)?savedOrder:[]),...toolIds])].filter(id=>toolIds.includes(id));
   let active=tools[0];
   const running={command:Boolean(toolActivity?.command),collector:false};
-  let backgroundTool;
-  let visiblePicks=[];
-  let catalogIndex=0;
+  const copies=new WeakMap();
+  let picks=[];
+  let pickIndex=0;
 
-  function createEntry(tool){
+  const tabs=new Map(tools.map(tool=>{
     const tab=document.createElement('button');
     tab.type='button';
     tab.className='suite-tool-button';
     tab.id=tool.id+'Tab';
     tab.dataset.toolId=tool.id;
+    tab.title=tool.name;
     tab.setAttribute('aria-label',tool.name);
     tab.setAttribute('role','tab');
     tab.setAttribute('aria-controls',tool.id+'View');
-    tab.innerHTML=icon(tool.icon)+'<span class="rail-label"></span><span class="suite-dot rail-dot" aria-hidden="true" hidden></span><span class="rail-tip" aria-hidden="true"></span>';
+    tab.innerHTML='<span class="rail-label"></span><span class="suite-dot rail-dot" aria-hidden="true" hidden></span>';
     tab.querySelector('.rail-label').textContent=tool.name;
-    tab.addEventListener('click',()=>activateFromRail(tool));
-    tab.addEventListener('pointerleave',()=>tab.classList.remove('tip-suppressed'));
-
-    const row=document.createElement('div');
-    row.className='suite-catalog-row';
-    row.innerHTML='<button class="suite-catalog-item" type="button"><span class="catalog-text"><span class="catalog-name"><span></span><span class="catalog-live" hidden>运行中</span></span><span class="catalog-desc"></span></span></button><button class="catalog-pin" type="button"></button>';
-    const pick=row.querySelector('.suite-catalog-item');
-    pick.insertAdjacentHTML('afterbegin',icon(tool.icon));
-    pick.querySelector('.catalog-name > span').textContent=tool.name;
-    pick.querySelector('.catalog-desc').textContent=tool.description;
-    pick.addEventListener('click',()=>{
+    tab.addEventListener('click',()=>{
       activate(tool);
-      catalog.close();
       tab.focus({preventScroll:true});
     });
-    const pin=row.querySelector('.catalog-pin');
-    pin.innerHTML=icon('pin');
-    pin.addEventListener('click',()=>togglePin(tool));
-    return {tool,tab,row,pick,pin};
+    return [tool.id,tab];
+  }));
+
+  function renderOrder(){
+    shortcuts.replaceChildren(...order.map(id=>tabs.get(id)));
   }
 
-  function syncDrawer(){
-    shell.classList.toggle('drawer-open',drawerOpen);
-    scrim.hidden=!drawerOpen||wide.matches;
-    sheetWrap.inert=!scrim.hidden;
-    const label=drawerOpen?'收起侧栏':'展开侧栏';
-    drawerToggle.title=label;
-    drawerToggle.setAttribute('aria-label',label);
-    drawerToggle.setAttribute('aria-expanded',String(drawerOpen));
-  }
-
-  function setDrawer(open){
-    drawerOpen=open;
-    savePreference(DRAWER_KEY,open);
-    syncDrawer();
-  }
-
-  const entries=new Map(tools.map(tool=>[tool.id,createEntry(tool)]));
-
-  function renderRail(){
-    shortcuts.replaceChildren(...pinnedIds.map(id=>entries.get(id).tab));
-    const focusId=pinnedIds.includes(active.id)?active.id:pinnedIds[0];
-    for(const {tool,tab} of entries.values()){
-      tab.tabIndex=tool.id===focusId?0:-1;
-      tab.setAttribute('aria-selected',String(tool===active));
-      const panel=$(tool.id+'View');
-      if(pinnedIds.includes(tool.id)){
-        panel.setAttribute('aria-labelledby',tab.id);
-        panel.removeAttribute('aria-label');
-      }else{
-        panel.removeAttribute('aria-labelledby');
-        panel.setAttribute('aria-label',tool.name);
-      }
-    }
-  }
-
-  function renderActivity(){
-    for(const {tool,tab,row} of entries.values()){
-      tab.querySelector('.rail-dot').hidden=!running[tool.id];
-      tab.querySelector('.rail-tip').textContent=tool.name+(running[tool.id]?' · 运行中':'');
-      if(running[tool.id])tab.setAttribute('aria-description','任务正在运行');
-      else tab.removeAttribute('aria-description');
-      row.querySelector('.catalog-live').hidden=!running[tool.id];
-    }
-    $('catalogRailDot').hidden=!tools.some(tool=>running[tool.id]&&!pinnedIds.includes(tool.id));
-    backgroundTool=tools.find(tool=>tool!==active&&running[tool.id]);
-    $('bgChip').hidden=!backgroundTool;
-    $('bgChipText').textContent=backgroundTool?.id==='collector'?'后台 · 日志采集中':
-      backgroundTool?`后台 · ${backgroundTool.name}运行中`:'';
+  function setRunning(id,value){
+    running[id]=Boolean(value);
+    const tab=tabs.get(id);
+    tab.querySelector('.rail-dot').hidden=!value;
+    tab.title=tab.getAttribute('aria-label')+(value?' · 运行中':'');
+    if(value)tab.setAttribute('aria-description','任务正在运行');
+    else tab.removeAttribute('aria-description');
   }
 
   function activate(tool){
-    shortcuts.querySelector('.suite-tool-button:hover')?.classList.add('tip-suppressed');
     if(active!==tool){
       if(active.id==='command')hideCommand();
       else if(active.id==='collector')collector.leave();
     }
     active=tool;
     document.body.dataset.tool=tool.id;
-    $('activeToolName').textContent=tool.name;
-    for(const entry of entries.values()){
-      const selected=entry.tool===tool;
-      $(entry.tool.id+'View').hidden=!selected;
-      entry.row.classList.toggle('active',selected);
+    for(const [id,tab] of tabs){
+      const selected=id===tool.id;
+      tab.tabIndex=selected?0:-1;
+      tab.setAttribute('aria-selected',String(selected));
+      $(id+'View').hidden=!selected;
     }
-    renderRail();
-    renderActivity();
     timestamp.setActive(tool.id==='timestamp');
     if(tool.id==='command')showCommand();
   }
 
-  function activateFromRail(tool){
-    activate(tool);
-    if(drawerOpen&&!wide.matches)setDrawer(false);
-    entries.get(tool.id).tab.focus({preventScroll:true});
+  function highlightPick(index){
+    pickIndex=index;
+    picks.forEach((button,i)=>button.classList.toggle('focused',i===index));
+    if(picks[index])$('toolCatalogSelection').textContent=picks[index].querySelector('.catalog-name').textContent;
   }
 
-  function togglePin(tool){
-    const pinned=pinnedIds.includes(tool.id);
-    if(pinned&&pinnedIds.length===1)return toast('左侧栏至少保留 1 个工具');
-    if(!pinned&&pinnedIds.length>=MAX_PINNED)return toast(`最多固定 ${MAX_PINNED} 个常用工具`);
-    pinnedIds=pinned?pinnedIds.filter(id=>id!==tool.id):[...pinnedIds,tool.id];
-    savePreference(PINNED_KEY,pinnedIds);
-    renderRail();
-    renderActivity();
-    renderCatalogPins();
-  }
-
-  function renderCatalogPins(){
-    for(const {tool,pin} of entries.values()){
-      const pinned=pinnedIds.includes(tool.id);
-      const action=pinned?'取消固定':'固定到左侧栏';
-      pin.setAttribute('aria-pressed',String(pinned));
-      pin.setAttribute('aria-label',`${action} · ${tool.name}`);
-      pin.title=action;
-    }
-    $('toolCatalogStats').textContent=`共 ${tools.length} 个工具 · 已固定 ${pinnedIds.length}/${MAX_PINNED}`;
-  }
-
-  function highlightCatalog(index,scroll=false){
-    catalogIndex=index;
-    visiblePicks.forEach((pick,i)=>pick.closest('.suite-catalog-row').classList.toggle('focused',i===index));
-    if(scroll){
-      const pick=visiblePicks[index];
-      pick.scrollIntoView({block:'nearest'});
-      if(document.activeElement===search)$('toolCatalogSelection').textContent=pick.querySelector('.catalog-name > span').textContent;
-    }
-  }
-
-  function renderCatalog(reset=false){
-    const focus=document.activeElement;
-    const previous=reset?null:visiblePicks[catalogIndex];
+  function renderCatalog(){
     const words=search.value.trim().toLowerCase().split(/\s+/);
-    const matches=tools.filter(tool=>words.every(word=>
-      [tool.name,tool.english,tool.group,tool.aliases,tool.description].join(' ').toLowerCase().includes(word)));
-    const groups=new Map();
-    if(matches.some(tool=>running[tool.id]))groups.set('正在运行',[]);
-    for(const tool of matches){
-      const group=running[tool.id]?'正在运行':tool.group;
-      if(!groups.has(group))groups.set(group,[]);
-      groups.get(group).push(entries.get(tool.id));
-    }
-    listing.replaceChildren(empty);
-    empty.hidden=matches.length>0;
-    visiblePicks=[];
-    for(const [label,members] of groups){
-      const section=document.createElement('section');
-      const heading=document.createElement('h3');
-      heading.className='catalog-group';
-      heading.append(label);
-      const count=document.createElement('span');
-      count.textContent=members.length;
-      heading.append(count);
-      section.append(heading,...members.map(({row})=>row));
-      listing.append(section);
-      visiblePicks.push(...members.map(({pick})=>pick));
-    }
-    renderCatalogPins();
-    highlightCatalog(Math.max(0,visiblePicks.indexOf(previous)));
-    if(listing.contains(focus))focus.focus({preventScroll:true});
+    picks=tools.filter(tool=>words.every(word=>
+      [tool.name,tool.english,tool.group,tool.aliases,tool.description].join(' ').toLowerCase().includes(word)))
+      .map(tool=>{
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='suite-catalog-item';
+        button.innerHTML=icon(tool.icon)+'<span class="catalog-text"><span class="catalog-name"></span><span class="catalog-desc"></span></span>';
+        button.querySelector('.catalog-name').textContent=tool.name;
+        button.querySelector('.catalog-desc').textContent=tool.description+(running[tool.id]?' · 运行中':'');
+        button.addEventListener('click',()=>{
+          catalog.close();
+          tabs.get(tool.id).click();
+        });
+        return button;
+      });
+    empty.hidden=Boolean(picks.length);
+    listing.replaceChildren(empty,...picks);
+    highlightPick(0);
   }
 
-  function openCatalog(){
-    search.value='';
-    $('toolCatalogSelection').textContent='';
-    renderCatalog(true);
-    catalog.showModal();
-    search.focus();
-  }
-
-  function setRunning(id,value){
-    const busy=Boolean(value);
-    if(running[id]===busy)return;
-    running[id]=busy;
-    renderActivity();
-    if(catalog.open)renderCatalog();
-  }
-
-  async function copyText(text,message='已复制'){
+  async function copyText(text,button){
+    if(!text||text==='—')return;
     try{
-      if(typeof desktop?.copyText==='function'){
+      if(desktop?.copyText){
         try{await desktop.copyText(text);}
         catch(error){
           if(!navigator.clipboard?.writeText)throw error;
           await navigator.clipboard.writeText(text);
         }
-      }else{
-        if(!navigator.clipboard?.writeText)throw new Error('剪贴板不可用');
-        await navigator.clipboard.writeText(text);
-      }
-      toast(message);
+      }else await navigator.clipboard.writeText(text);
+      if(!button)return;
+      const element=button.querySelector('[data-icon="copy"],[data-copy-indicator]')||button;
+      const previous=copies.get(element);
+      clearTimeout(previous?.timer);
+      previous?.check.remove();
+      const check=document.createElement('span');
+      check.className='copy-check';
+      check.setAttribute('aria-hidden','true');
+      check.innerHTML=icon('check');
+      element.append(check);
+      element.classList.add('copy-feedback');
+      button.classList.add('copied');
+      const timer=setTimeout(()=>{
+        check.remove();
+        element.classList.remove('copy-feedback');
+        button.classList.remove('copied');
+        copies.delete(element);
+      },950);
+      copies.set(element,{check,timer});
+      $('copyStatus').textContent='';
+      requestAnimationFrame(()=>{$('copyStatus').textContent='已复制';});
     }catch(error){toast(error.message||'复制失败');}
   }
 
@@ -267,81 +151,52 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
   const timestamp=initTimestamp($('timestampView'),utilityActions);
   initRadix($('radixView'),utilityActions);
   initChecksum($('checksumView'),utilityActions);
+  setRunning('command',toolActivity?.command);
   desktop.onToolActivity?.(value=>setRunning('command',value.command));
 
-  catalogTriggers.forEach(button=>{
-    button.setAttribute('aria-keyshortcuts','Control+K Meta+K');
-    if(button.title)button.title+=` · ${shortcut}`;
-    button.addEventListener('click',openCatalog);
-  });
-  document.querySelector('.catalog-shortcut').textContent=shortcut;
-  search.addEventListener('input',()=>{
-    $('toolCatalogSelection').textContent='';
-    renderCatalog(true);
-  });
+  search.addEventListener('input',renderCatalog);
   catalog.addEventListener('click',event=>{if(event.target===catalog)catalog.close();});
   catalog.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
-    if(event.key==='Escape'){
-      event.preventDefault();
-      catalog.close();
-      return;
-    }
-    if(!visiblePicks.length)return;
-    const pick=event.target.closest('.suite-catalog-row')?.querySelector('.suite-catalog-item');
-    if(event.target!==search&&!pick)return;
+    if(event.isComposing||!picks.length)return;
     if(event.key==='Enter'&&event.target===search){
       event.preventDefault();
-      visiblePicks[catalogIndex].click();
+      picks[pickIndex].click();
     }else if(['ArrowUp','ArrowDown'].includes(event.key)){
       event.preventDefault();
-      const index=pick?visiblePicks.indexOf(pick):catalogIndex;
-      highlightCatalog((index+(event.key==='ArrowDown'?1:-1)+visiblePicks.length)%visiblePicks.length,true);
-      if(pick)visiblePicks[catalogIndex].focus();
+      const from=picks.includes(event.target)?picks.indexOf(event.target):pickIndex;
+      highlightPick((from+(event.key==='ArrowDown'?1:-1)+picks.length)%picks.length);
+      if(event.target!==search)picks[pickIndex].focus();
     }
-  });
-  catalog.addEventListener('focusin',event=>{
-    const pick=event.target.closest('.suite-catalog-row')?.querySelector('.suite-catalog-item');
-    if(pick)highlightCatalog(visiblePicks.indexOf(pick));
   });
   shortcuts.addEventListener('keydown',event=>{
-    const tabs=[...shortcuts.children];
-    const index=tabs.indexOf(event.target);
-    const choices={ArrowUp:index-1,ArrowDown:index+1,Home:0,End:tabs.length-1};
+    const id=event.target.dataset.toolId,index=order.indexOf(id);
+    const choices={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:order.length-1};
     if(index<0||!Object.hasOwn(choices,event.key))return;
     event.preventDefault();
-    tabs[(choices[event.key]+tabs.length)%tabs.length].click();
+    tabs.get(order[(choices[event.key]+order.length)%order.length]).click();
   });
-
-  drawerToggle.addEventListener('click',()=>setDrawer(!drawerOpen));
-  scrim.addEventListener('click',()=>{setDrawer(false);drawerToggle.focus();});
-  wide.addEventListener('change',syncDrawer);
-  $('railSettingsButton').addEventListener('click',showSettings);
-  $('bgChip').addEventListener('click',()=>{if(backgroundTool)activate(backgroundTool);});
   document.addEventListener('keydown',event=>{
-    if(event.isComposing)return;
-    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
-      if(document.querySelector('dialog[open]:not(#toolCatalog)')||event.repeat)return;
-      event.preventDefault();
-      if(catalog.open)catalog.close();
-      else openCatalog();
-    }else if(event.key==='Escape'&&drawerOpen&&!wide.matches&&!document.querySelector('dialog[open], :popover-open')){
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      setDrawer(false);
-      drawerToggle.focus();
-    }
+    if(event.isComposing||event.repeat||!(event.ctrlKey||event.metaKey)||event.key.toLowerCase()!=='k')return;
+    if(document.querySelector('dialog[open]:not(#toolCatalog)'))return;
+    event.preventDefault();
+    if(catalog.open){catalog.close();return;}
+    search.value='';
+    renderCatalog();
+    catalog.showModal();
+    search.focus();
   },true);
 
-  bindRailReorder(rail,shortcuts,()=>pinnedIds,(fromId,toId,after)=>{
-    const reordered=pinnedIds.filter(id=>id!==fromId);
-    reordered.splice(reordered.indexOf(toId)+(after?1:0),0,fromId);
-    pinnedIds=reordered;
-    savePreference(PINNED_KEY,pinnedIds);
-    renderRail();
-    entries.get(fromId).tab.focus({preventScroll:true});
+  bindRailReorder(shortcuts.parentElement,shortcuts,()=>order,(fromId,toId,after)=>{
+    order=order.filter(id=>id!==fromId);
+    order.splice(order.indexOf(toId)+(after?1:0),0,fromId);
+    savePreference(ORDER_KEY,order);
+    renderOrder();
+    tabs.get(fromId).focus({preventScroll:true});
   });
-  syncDrawer();
+  const shortcut=platform==='darwin'?'⌘K':'Ctrl+K';
+  shortcuts.setAttribute('aria-keyshortcuts',platform==='darwin'?'Meta+K':'Control+K');
+  shortcuts.title=`搜索工具 · ${shortcut}`;
+  renderOrder();
   activate(active);
 }
 
@@ -400,13 +255,13 @@ function bindRailReorder(rail,shortcuts,getPinned,onReorder){
     drag.ghost.style.top=event.clientY-drag.offsetY+'px';
     clearDrop();
     const bounds=rail.getBoundingClientRect();
-    if(event.clientX<bounds.left-8||event.clientX>bounds.right+8)return;
+    if(event.clientY<bounds.top-12||event.clientY>bounds.bottom+12)return;
     for(const tab of shortcuts.children){
       if(tab===drag.source||!getPinned().includes(tab.dataset.toolId))continue;
       const rect=tab.getBoundingClientRect();
-      if(event.clientY<rect.top-4||event.clientY>rect.bottom+4)continue;
+      if(event.clientX<rect.left-4||event.clientX>rect.right+4)continue;
       drag.target=tab;
-      drag.after=event.clientY>rect.top+rect.height/2;
+      drag.after=event.clientX>rect.left+rect.width/2;
       tab.classList.add(drag.after?'drop-after':'drop-before');
       break;
     }
@@ -449,12 +304,15 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   let editing;
   let renameQueue=Promise.resolve();
   const copyMenu=$('logCopyMenu');
-  const savedName=$('logSavedName');
   const renameForm=$('logRenameForm');
   const renameInput=$('logRenameName');
   const recent=new Map();
   const renames=new Map();
   const saveTime=new Intl.DateTimeFormat('zh-CN',{timeStyle:'medium',hourCycle:'h23'});
+  const saveDate=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const archive=$('logRecentList');
+  let archiveOutput;
+  let archiveEpoch=0;
   const filename=file=>file.split(/[\\/]/).at(-1);
 
   function showFilename(button,file){
@@ -469,7 +327,6 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     const stage=running?stages.running:stages[state.stage]||stages.unbound;
     const offline=['connecting','unavailable','unsupported'].includes(state.stage);
     const locked=offline||busy||picking||state.busy||running;
-    const saved=running?'':state.lastFile||'';
     $('logTarget').disabled=!!locked&&!picking;
     $('logTargetAnchor').classList.toggle('locked',!!locked&&!picking);
     $('logTargetAnchor').classList.toggle('unbound',!state.session);
@@ -488,15 +345,15 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     $('logIndicator').dataset.active=String(running);
     $('logIndicator').dataset.ready=String(state.stage==='ready');
     const message=state.detail||{
-      unbound:'按住左下目标按钮，拖到已开启日志的 MobaXterm 会话。',
+      unbound:'按住选择会话，拖到已开启日志的 MobaXterm 会话。',
       ready:'已关联日志文件，点击右上角开始采集。',
       saved:'已锁定起止边界并保存。',
     }[state.stage]||'';
     const detail=message===activity?'':message;
     if($('logMessage').textContent!==detail)$('logMessage').textContent=detail;
-    $('logMessage').hidden=!detail;
-    $('logActivity').textContent=running?activity:activity.split(' · ',1)[0];
-    $('logActivity').hidden=!activity;
+    $('logMessage').hidden=!detail||running&&Boolean(activity);
+    $('logActivity').textContent=activity;
+    $('logActivity').hidden=!running||!activity;
     $('logRetry').hidden=!state.retryable;
     $('logRetry').disabled=!!locked;
     $('logConnect').hidden=state.stage!=='unavailable';
@@ -506,41 +363,98 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     $('logByteCount').title=(state.byteCount||0).toLocaleString()+' 字节';
     const seconds=state.elapsedSeconds||0;
     $('logElapsed').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
-    $('logSaved').hidden=!saved;
-    showFilename(savedName,saved);
     setRunning(running);
   }
 
-  function recordSavedFile(file,bytes){
+  function archiveAction(label,glyph,action){
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='archive-action';
+    button.title=button.ariaLabel=label;
+    button.innerHTML=`<span ${glyph==='copy'?'data-icon="copy"':''}>${icon(glyph)}</span>`;
+    button.addEventListener('click',()=>action(button));
+    return button;
+  }
+
+  function renderArchive(){
+    const today=new Date();
+    today.setHours(0,0,0,0);
+    const yesterday=new Date(today);
+    yesterday.setDate(yesterday.getDate()-1);
+    const groups=[['今天',[]],['昨天',[]],['更早',[]]];
+    const sorted=[...recent.values()].sort((a,b)=>b.stamp-a.stamp);
+    sorted.forEach((entry,index)=>{
+      entry.latest.hidden=index!==0;
+      const group=entry.stamp>=today?0:entry.stamp>=yesterday?1:2;
+      groups[group][1].push(entry.row);
+    });
+    const focus=document.activeElement;
+    for(const [index,[name,rows]] of groups.entries()){
+      let section=archive.querySelector(`[data-group="${index}"]`);
+      if(!rows.length){section?.remove();continue;}
+      if(!section){
+        section=document.createElement('section');
+        section.dataset.group=index;
+        const title=document.createElement('h3');
+        title.textContent=name;
+        section.append(title,document.createElement('ul'));
+        const next=[...archive.children].find(child=>Number(child.dataset.group)>index);
+        archive.insertBefore(section,next??null);
+      }
+      const list=section.lastElementChild;
+      rows.forEach((row,position)=>{
+        if(list.children[position]!==row){
+          if(list.contains(row)&&typeof list.moveBefore==='function')list.moveBefore(row,list.children[position]??null);
+          else list.insertBefore(row,list.children[position]??null);
+        }
+      });
+    }
+    if(archive.contains(focus)&&document.activeElement!==focus)focus.focus({preventScroll:true});
+    $('logArchiveEmpty').hidden=Boolean(sorted.length);
+  }
+
+  function recordSavedFile(file,bytes,stamp){
     let entry=recent.get(file);
     if(!entry){
-      const row=document.createElement('li');
-      const button=document.createElement('button');
+      const row=document.createElement('li'), button=document.createElement('button');
+      const badge=document.createElement('span'), time=document.createElement('time'), controls=document.createElement('div');
       button.type='button';
       button.className='collector-filename';
       button.setAttribute('aria-controls','logCopyMenu');
       showFilename(button,file);
       const actions=bindFileMenu(button);
-      const time=document.createElement('time');
-      const copyPath=document.createElement('button');
-      copyPath.type='button';
-      copyPath.className='command-button collector-file-action';
-      copyPath.textContent='复制路径';
-      copyPath.addEventListener('click',actions.path);
-      const open=document.createElement('button');
-      open.type='button';
-      open.className=copyPath.className;
-      open.textContent='打开日志';
-      open.addEventListener('click',actions.open);
-      row.append(button,time,copyPath,open);
-      entry={row,button,time};
+      badge.className='archive-latest';
+      badge.textContent='最新';
+      controls.className='archive-actions';
+      const copy=archiveAction('复制路径','copy',actions.path);
+      button.addEventListener('contextmenu',()=>{if(fileMenu)fileMenu.copy=copy;});
+      controls.append(archiveAction('重命名','edit',actions.rename),copy,
+        archiveAction('打开目录','folder',actions.directory),archiveAction('打开日志','arrowUpRight',actions.open));
+      row.innerHTML=icon('document');
+      row.append(button,badge,time,controls);
+      entry={row,button,time,latest:badge};
       recent.set(file,entry);
     }
-    const now=new Date();
-    entry.time.dateTime=now.toISOString();
-    entry.time.textContent=formatBytes(bytes)+' · '+saveTime.format(now);
-    $('logRecentList').prepend(entry.row);
-    $('logRecent').hidden=false;
+    const date=new Date(stamp);
+    entry.stamp=+date;
+    entry.time.dateTime=date.toISOString();
+    entry.time.textContent=formatBytes(bytes)+' · '+(date.toDateString()===new Date().toDateString()?saveTime:saveDate).format(date);
+  }
+
+  async function loadArchive(output){
+    if(!desktop.logArchive||!output||archiveOutput===output)return;
+    archiveOutput=output;
+    const epoch=++archiveEpoch;
+    try{
+      const items=await desktop.logArchive();
+      if(epoch!==archiveEpoch)return;
+      for(const item of items){
+        if(!recent.has(item.file))recordSavedFile(item.file,item.bytes,item.stamp);
+      }
+      renderArchive();
+    }catch(error){
+      toast(error.message);
+    }
   }
 
   function closeFileMenu(restoreFocus=false){
@@ -552,8 +466,6 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   function apply(value){
     if(!value||value.cancelled)return;
     if(value.lastFile!==state.lastFile||value.active!==state.active)closeFileMenu();
-    if(editing?.button===savedName&&(value.active||value.lastFile!==editing.file)
-      &&value.rename?.file!==editing.file)closeRename();
     if(value.active){
       if(!state.active)activity='';
       if(value.detail?.startsWith('最近写入 '))activity=value.detail;
@@ -570,10 +482,12 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     }
     if(!value.active&&value.lastFile&&['saved','stopped'].includes(value.stage)
       &&value.lastFile!==state.lastFile&&value.lastFile!==value.rename?.destination){
-      recordSavedFile(value.lastFile,value.byteCount||0);
+      recordSavedFile(value.lastFile,value.byteCount||0,value.savedAt??Date.now());
+      renderArchive();
     }
     state=value;
     render();
+    if(!value.active)void loadArchive(value.output);
   }
 
   async function act(work){
@@ -623,8 +537,8 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
 
   function bindFileMenu(button){
     const actions={
-      name:()=>copyText(filename(button.dataset.path),'已复制文件名'),
-      path:()=>copyText(button.dataset.path,'已复制绝对路径'),
+      name:()=>copyText(filename(button.dataset.path),button),
+      path:source=>copyText(button.dataset.path,source),
       open:()=>openSavedFile(desktop.openLog,button.dataset.path),
       directory:()=>openSavedFile(desktop.openLogDirectory,button.dataset.path),
       rename:()=>beginRename(button),
@@ -685,16 +599,13 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
   $('logRetry').addEventListener('click',()=>void act(desktop.retryLog));
   $('logConnect').addEventListener('click',()=>void act(desktop.connectLog));
   $('logOutputChange').addEventListener('click',()=>void act(desktop.chooseLogOutput));
-  $('logOutputPath').addEventListener('click',()=>void copyText(state.output,'已复制保存目录'));
-  const latestActions=bindFileMenu(savedName);
-  $('logCopyPath').addEventListener('click',latestActions.path);
-  $('logOpen').addEventListener('click',latestActions.open);
+  $('logOutputPath').addEventListener('click',()=>void copyText(state.output,$('logOutputPath')));
   for(const [id,action] of [['logCopyFilename','name'],['logCopyAbsolute','path'],['logOpenFromMenu','open'],
     ['logOpenDirectory','directory'],['logRenameFromMenu','rename']]){
     $(id).addEventListener('click',()=>{
-      const work=fileMenu?.actions[action];
+      const work=fileMenu?.actions[action],source=fileMenu?.copy;
       closeFileMenu(true);
-      work?.();
+      work?.(source);
     });
   }
   const renameSave=$('logRenameSave');
@@ -730,10 +641,10 @@ function initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning}){
     const request=renameQueue.then(()=>desktop.renameLog(file,name));
     renameQueue=request.catch(()=>{});
     try{
-      const renamed=await request;
+      await request;
       renames.delete(file);
       if(editing===edit)closeRename(!automatic&&renameForm.contains(document.activeElement));
-      if(renamed&&!editing)toast('日志已重命名');
+
     }catch(error){
       edit.saving=false;
       edit.failed=true;

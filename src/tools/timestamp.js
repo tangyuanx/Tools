@@ -53,8 +53,7 @@ export function initTimestamp(view, { copy, toast }) {
   let timer;
 
   function renderRelative() {
-    if (!converted) return;
-    const seconds = (converted.getTime() - Date.now()) / 1000;
+    const seconds = ((converted ?? now).getTime() - Date.now()) / 1000;
     const [size, name] = intervals.find(([step]) => Math.abs(seconds) >= step) ?? intervals.at(-1);
     relative.textContent = relativeTime.format(Math.trunc(seconds / size), name);
   }
@@ -63,8 +62,9 @@ export function initTimestamp(view, { copy, toast }) {
     if (!paused) now = new Date();
     clock.textContent = unix(now, unit);
     get('nowHumanVal').textContent = `${localDate(now)} · 本地时间`;
-    get('tsZone').textContent = formatOffset(now);
-    renderRelative();
+    get('tsZone').textContent = formatOffset(converted ?? now);
+    if (!converted) renderResults(now);
+    else renderRelative();
   }
 
   function syncTimer() {
@@ -74,13 +74,20 @@ export function initTimestamp(view, { copy, toast }) {
     timer = setInterval(paused ? renderRelative : renderClock, paused || unit === 's' ? 250 : 100);
   }
 
-  function showConversion(date) {
-    converted = date;
+  function renderResults(date) {
     get('resLocal').textContent = localDate(date, true);
     get('resUtc').textContent = date.toISOString();
-    get('resUnix').textContent = `${unix(date, 's')}  /  ${unix(date, 'ms')}`;
+    get('resUnixSec').textContent = unix(date, 's');
+    get('resUnixMs').textContent = unix(date, 'ms');
     renderRelative();
     for (const row of view.querySelectorAll('.conv-kv')) row.disabled = false;
+  }
+
+  function showConversion(date) {
+    converted = date;
+    get('tsPreviewHint').textContent = '换算结果';
+    get('tsZone').textContent = formatOffset(date);
+    renderResults(date);
   }
 
   function fromTimestamp() {
@@ -107,14 +114,15 @@ export function initTimestamp(view, { copy, toast }) {
   }
   pause.addEventListener('click', () => {
     paused = !paused;
+    pause.setAttribute('aria-pressed', String(paused));
     pause.textContent = paused ? '恢复走时' : '暂停走时';
     syncTimer();
   });
-  const copyClock = () => void copy(clock.textContent);
+  const copyClock = () => void copy(clock.textContent, get('copyNowBtn'));
   clock.addEventListener('click', copyClock);
   get('copyNowBtn').addEventListener('click', copyClock);
   get('fillNowBtn').addEventListener('click', () => {
-    const date = new Date();
+    const date = now;
     timestamp.value = unix(date, unit);
     datetime.value = localDate(date, true);
     showConversion(date);
@@ -127,7 +135,7 @@ export function initTimestamp(view, { copy, toast }) {
     });
   }
   for (const row of view.querySelectorAll('.conv-kv')) {
-    row.addEventListener('click', () => void copy(row.querySelector('code').textContent));
+    row.addEventListener('click', () => void copy(row.querySelector('code').textContent, row));
   }
 
   return {

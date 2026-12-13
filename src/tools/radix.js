@@ -69,17 +69,15 @@ export function initRadix(view, { copy, toast }) {
   const signButtons = [...get('radixSignSeg').querySelectorAll('button')];
   const prefixButton = get('radixPrefixBtn');
   const stage = view.querySelector('.radix-stage');
-  const body = stage.closest('.util-body');
   const calcSection = get('rxCalcSection');
   const expr = get('calcExprInput');
-  const panelButtons = [...get('radixPanelSeg').querySelectorAll('button')];
   const baseButtons = [...stage.querySelectorAll('[data-cb]')];
   const digitButtons = [...get('calcGrid').querySelectorAll('[data-cdig]')];
-  const historyButtons = [get('calcHistBtn'), get('calcHistBtnInline')];
+  const historyButtons = [get('calcHistBtn')];
   const historyPop = get('calcHistPop');
   const clearHistory = get('calcHistClear');
   const footMeta = get('radixFootMeta');
-  const state = { mode: 'num', bits: 16, signed: false, prefix: true, value: 0x4142n, bytes: [], minimumBytes: 1, calcBase: 16 };
+  const state = { mode: 'num', bits: 16, signed: false, prefix: true, value: 0n, bytes: [], minimumBytes: 1, calcBase: 16 };
   let history = readHistory();
   let historyIndex = -1;
   let draft;
@@ -144,10 +142,10 @@ export function initRadix(view, { copy, toast }) {
     get('radixBytesHint').hidden = !isBytes;
     stage.dataset.mode = mode;
     get('rxAsciiQuickSection').hidden = !isBytes;
+    get('rxBitSection').hidden = isBytes;
     setPressed(modeButtons, button => button.dataset.rm === mode);
     setPressed(widthButtons, button => Number(button.dataset.bw) === bits);
     setPressed(signButtons, button => (button.dataset.sg === 's') === signed);
-    prefixButton.textContent = prefix ? '0x 开' : '0x 关';
     prefixButton.setAttribute('aria-pressed', String(prefix));
 
     const formatted = isBytes ? formatBytes(bytes, prefix) : formatWhole(value, { ...state, signed: signed || value < 0n });
@@ -156,11 +154,7 @@ export function initRadix(view, { copy, toast }) {
       setError(input);
     }
     renderBase();
-    if (isBytes) toggleHistory(false);
-    else renderBits();
-    get('radixFootNote').textContent = isBytes
-      ? '逐字节模式 · 五个输入框均可直接输入并双向联动'
-      : '整值模式 · HEX / DEC / BIN / OCT / ASCII 实时双向联动';
+    if (!isBytes) renderBits();
     const byteCount = isBytes ? bytes.length : bits ? bits / 8 : unpackBytes(value, state.minimumBytes).length;
     const summary = isBytes ? '' : formatMemorySummary(currentValue(), { pageCount: false });
     const meta = summary ? `${byteCount} 字节 · ${summary}` : `${byteCount} 字节`;
@@ -171,6 +165,7 @@ export function initRadix(view, { copy, toast }) {
 
   function renderBase() {
     const { calcBase: base } = state;
+    get('calcSubExpr').textContent = `${({16:'HEX',10:'DEC',2:'BIN',8:'OCT'})[base]} · ${state.bits?state.bits+'-bit':'自动位宽'}`;
     setPressed(baseButtons, button => Number(button.dataset.cb) === base);
     for (const [field, radix] of Object.entries(fieldBases)) {
       fields[field].closest('.radix-row').classList.toggle('active-base', state.mode === 'num' && radix === base);
@@ -221,7 +216,7 @@ export function initRadix(view, { copy, toast }) {
   function toggleHistory(open) {
     historyPop.hidden = !open;
     if (open) {
-      const { top, bottom } = body.getBoundingClientRect();
+      const { top, bottom } = stage.getBoundingClientRect();
       const { top: anchor } = historyPop.parentElement.getBoundingClientRect();
       const gap = 6;
       const above = anchor - top - gap;
@@ -323,16 +318,6 @@ export function initRadix(view, { copy, toast }) {
     }
   });
 
-  for (const button of panelButtons) {
-    button.addEventListener('click', () => {
-      stage.dataset.panel = button.dataset.rp;
-      setPressed(panelButtons, item => item === button);
-      const showCalc = button.dataset.rp === 'calc';
-      get('calcBaseSegInline').hidden = !showCalc;
-      get('calcHistBtnInline').hidden = !showCalc;
-      toggleHistory(false);
-    });
-  }
   for (const button of baseButtons) {
     button.addEventListener('click', () => selectBase(Number(button.dataset.cb)));
   }
@@ -390,6 +375,7 @@ export function initRadix(view, { copy, toast }) {
     }
     const value = currentValue();
     const { calcBase: base } = state;
+    get('calcSubExpr').textContent = `${({16:'HEX',10:'DEC',2:'BIN',8:'OCT'})[base]} · ${state.bits?state.bits+'-bit':'自动位宽'}`;
     const current = formatToken(value, base);
     let expression = expr.value.trimEnd();
     historyIndex = -1;
@@ -423,7 +409,7 @@ export function initRadix(view, { copy, toast }) {
     if (operator) expr.focus({ preventScroll: true });
   });
 
-  footMeta.addEventListener('click', () => void copy(footMeta.textContent));
+  footMeta.addEventListener('click', () => void copy(footMeta.textContent, footMeta));
   renderHistory();
 
   function applyInput(field, input) {
@@ -535,7 +521,7 @@ export function initRadix(view, { copy, toast }) {
   });
   get('radixClearBtn').addEventListener('click', clearValue);
   for (const button of view.querySelectorAll('[data-copy-rx]')) {
-    button.addEventListener('click', () => void copy(fields[button.dataset.copyRx].value));
+    button.addEventListener('click', () => void copy(fields[button.dataset.copyRx].value, button));
   }
   showResult();
   render();

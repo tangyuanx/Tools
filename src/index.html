@@ -2,22 +2,17 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'"><title>工具工作台</title>
-<link rel="icon" type="image/svg+xml" href="../assets/workbench.svg"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="suite.css">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'"><title>三级包</title>
+<link rel="icon" type="image/svg+xml" href="../assets/workbench.svg"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="suite.css"><link rel="stylesheet" href="workbench.css">
 </head>
 <body data-tool="command">
 <div class="suite-shell">
   <header class="suite-titlebar">
-    <div class="title-left">
-      <button id="drawerToggle" class="nav-toggle" type="button" aria-label="展开侧栏" aria-controls="navRail" aria-expanded="false" title="展开侧栏" data-icon="menu"></button>
-      <button id="titleSwitcher" class="tool-switcher" type="button" aria-haspopup="dialog" aria-controls="toolCatalog" title="切换或搜索全部工具">
-        <span class="app-glyph" aria-hidden="true">&gt;_</span>
-        <span id="activeToolName" class="switcher-name">命令定向</span>
-        <span class="switcher-chev" data-icon="chevron"></span>
-      </button>
-    </div>
+    <nav class="tool-capsules" aria-label="工具导航">
+      <div class="suite-shortcuts" id="toolShortcuts" role="tablist" aria-label="切换工具"></div>
+    </nav>
+    <div class="caption-drag" title="拖动窗口，双击最大化或还原"></div>
     <div class="title-right">
-      <button id="bgChip" class="bg-chip" type="button" hidden><span class="suite-dot" aria-hidden="true"></span><span id="bgChipText"></span></button>
       <button id="updateButton" class="chrome-text update-version" type="button" title="版本与更新" aria-haspopup="dialog" aria-controls="updateDialog">版本</button>
       <button id="helpButton" class="chrome-icon" type="button" aria-label="使用说明" title="使用说明" data-icon="help"></button>
       <button id="pinButton" class="chrome-icon" type="button" title="窗口置顶" aria-label="窗口置顶" aria-pressed="false" data-icon="pin"></button>
@@ -29,55 +24,17 @@
       </div>
     </div>
   </header>
-  <div class="drawer-scrim" id="drawerScrim" hidden></div>
-  <nav class="suite-rail" id="navRail" aria-label="工具导航">
-    <span class="rail-caption" aria-hidden="true">常用工具</span>
-    <div class="suite-shortcuts" id="toolShortcuts" role="tablist" aria-label="快速切换工具" aria-orientation="vertical"></div>
-    <hr class="suite-divider">
-    <button type="button" class="suite-tool-button" id="toolCatalogButton" aria-haspopup="dialog" aria-controls="toolCatalog" aria-label="全部工具">
-      <span data-icon="grid"></span><span class="rail-label">全部工具</span><span id="catalogRailDot" class="suite-dot rail-dot" aria-hidden="true" hidden></span><span class="rail-tip" aria-hidden="true">全部工具 · <span class="catalog-shortcut">Ctrl+K</span></span>
-    </button>
-    <button type="button" class="suite-tool-button rail-preferences" id="railSettingsButton" aria-haspopup="dialog" aria-controls="settingsDialog" aria-label="偏好设置">
-      <span data-icon="preferences"></span><span class="rail-label">偏好设置</span><span class="rail-tip" aria-hidden="true">偏好设置</span>
-    </button>
-  </nav>
   <main class="sheet-wrap">
     <div class="sheet">
     <section class="app-window suite-tool-panel" id="commandView" role="tabpanel" aria-labelledby="commandTab">
-      <header class="sheet-header">
-        <div class="command-docs">
-          <button id="sceneToggle" class="command-button command-icon" type="button" aria-label="场景" aria-controls="scenePane" aria-expanded="true" title="收起场景目录" data-icon="scenePane"></button>
-          <div class="doc-wrap">
-            <button id="fileButton" class="doc-trigger" type="button" aria-haspopup="dialog" aria-controls="fileMenu" aria-expanded="false" title="切换、管理或打开 TXT 文件 (Ctrl+O)">
-              <span class="d-ico" data-icon="document"></span>
-              <span class="d-name" id="fileName">未打开文件</span>
-              <span class="d-dirty" id="dirtyDot" role="img" aria-label="未保存修改" title="未保存修改" hidden></span>
-              <span class="d-cnt" id="openFileCount" hidden></span>
-              <span class="d-chev" data-icon="down"></span>
-            </button>
-            <div id="fileMenu" class="doc-popover" role="dialog" aria-label="切换 TXT 文件" hidden>
-              <label class="doc-pop-head"><span data-icon="search"></span><input type="search" id="docSearch" aria-label="筛选已打开的 TXT 文件" placeholder="筛选已打开的 TXT 文件…" autocomplete="off"></label>
-              <div id="docList" class="doc-pop-list"></div>
-              <div class="doc-pop-foot"><button class="command-button command-primary" id="openFilesButton" type="button">打开 TXT 文件…</button></div>
-            </div>
-          </div>
-        </div>
-        <div class="command-actions">
-          <button id="findToggle" class="command-button command-icon" type="button" aria-label="查找文本" aria-controls="findBar" aria-expanded="false" title="查找文本 (Ctrl+F)" data-icon="search" disabled></button>
-          <button id="schedulesButton" class="command-button" type="button" aria-label="定时发送" aria-haspopup="dialog" aria-controls="schedulesDialog" title="多目标定时发送"><span data-icon="clock"></span><span>定时</span><span id="scheduleActiveCount" class="count-pill" hidden></span></button>
-          <button id="saveButton" class="command-button" type="button" title="保存 (Ctrl+S)" disabled>保存</button>
-          <div id="idleActions" class="send-actions">
-            <span id="sendUnavailable" class="visually-hidden">请先绑定目标并打开 TXT 文件</span>
-            <button id="repeatButton" class="command-button command-repeat" type="button" title="请先绑定目标并打开 TXT 文件" aria-disabled="true" aria-describedby="sendUnavailable"><span id="repeatLabel">循环</span></button>
-            <button id="sendButton" class="command-button command-primary" type="button" title="请先绑定目标并打开 TXT 文件" aria-disabled="true" aria-describedby="sendUnavailable"><span data-icon="send"></span><span>发送</span></button>
-          </div>
-          <div id="runControls" class="send-actions" hidden>
-            <button id="pauseButton" class="command-button command-repeat" type="button"><span id="pauseLabel">暂停</span></button>
-            <button id="stopButton" class="command-button command-primary" type="button">停止</button>
-          </div>
-        </div>
-        <div class="send-progress" id="sendProgress" aria-hidden="true" hidden></div>
-      </header>
+      <div id="sceneBackdrop" class="scene-backdrop" hidden></div>
+      <aside id="scenePane" class="scene-pane" aria-label="文件与场景目录">
+        <div class="tree-heading"><span>命令文件</span><button id="sceneCollapse" class="icon-button" type="button" aria-label="收起目录" data-icon="scenePane"></button></div>
+        <nav id="sceneList" class="scene-list" aria-label="命令文件与场景"></nav>
+        <button class="command-button tree-open" id="openFilesButton" type="button"><span data-icon="plus"></span>打开文件…</button>
+      </aside>
+      <div class="command-paper">
+        <button id="sceneToggle" class="command-button scene-trigger" type="button" aria-controls="scenePane" aria-expanded="false" title="展开文件与场景目录" hidden><span data-icon="scenePane"></span><span id="fileName">未打开文件</span><span class="d-dirty" id="dirtyDot" aria-label="未保存修改" hidden></span></button>
       <div id="editorPickBanner" class="editor-pick-banner" aria-label="为定时任务选命令" hidden>
         <span id="editorPickInfo" role="status"><span id="editorPickTask"></span><span id="editorPickCount"></span></span>
         <div class="editor-pick-actions">
@@ -86,54 +43,72 @@
           <button id="epCancelBtn" type="button">返回</button>
         </div>
       </div>
-      <div class="cmd-body">
-        <nav id="scenePane" class="scene-pane" aria-label="场景目录" hidden>
-          <div class="scene-cap"><span>场景目录</span><span id="sceneCount">0</span></div>
-          <div id="sceneList" class="scene-list"></div>
-          <p id="sceneEmpty" class="scene-empty" hidden>输入 [场景名] 自动生成目录</p>
-        </nav>
         <section id="editorArea" class="editor-area" aria-label="命令编辑器">
           <div id="findBar" class="find-pill" hidden><span data-icon="search"></span><input id="findInput" aria-label="查找文本" placeholder="查找命令…" autocomplete="off"><span id="findCount" class="find-count" role="status" aria-live="polite" aria-atomic="true">0 / 0</span><button id="findPrevious" class="command-button command-icon" aria-label="上一处匹配" title="上一处 · Shift+Enter" data-icon="up" disabled></button><button id="findNext" class="command-button command-icon" aria-label="下一处匹配" title="下一处 · Enter" data-icon="down" disabled></button><button id="findClose" class="command-button command-icon" aria-label="关闭查找" title="关闭 · Esc" data-icon="close"></button></div>
           <div id="editorScroller" class="editor-scroller">
-            <div id="lineNumbers" class="gutter" aria-hidden="true"></div>
-            <div class="editor-canvas"><div id="currentLine" class="current-line" aria-hidden="true" hidden></div><pre id="syntaxText" class="syntax-text" aria-hidden="true"></pre><textarea id="editor" class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" aria-label="TXT 命令文本"></textarea></div>
+            <div id="lineNumbers" class="gutter" aria-label="行号与行内发送"></div>
+            <div class="editor-canvas"><div id="currentLine" class="current-line" aria-hidden="true" hidden></div><div id="rangeLines" class="range-lines" aria-hidden="true"></div><pre id="syntaxText" class="syntax-text" aria-hidden="true"></pre><textarea id="editor" class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" wrap="off" aria-label="TXT 命令文本"></textarea></div>
           </div>
           <div id="emptyState" class="empty-state"><span data-icon="document"></span><span>未打开命令文件</span><button class="command-button command-repeat" id="emptyOpenFiles" type="button">打开 TXT 文件…</button></div>
         </section>
+      <div id="commandStatus" class="delivery-warning" role="status" hidden>
+        <span id="statusIndicator" class="warning-dot" aria-hidden="true"></span>
+        <span id="statusText" aria-live="polite" aria-atomic="true"></span>
+        <button id="dismissDeliveryStatus" class="icon-button" type="button" aria-label="关闭投递警告" data-icon="close"></button>
       </div>
-      <footer class="sheet-footer">
+      <footer class="command-dock">
+        <div class="send-progress" id="sendProgress" aria-hidden="true" hidden></div>
         <div class="target-anchor unbound" id="targetAnchor">
-          <button id="targetButton" class="target-drag-zone" type="button" title="按住并拖到目标输入区释放绑定" aria-label="发送目标：按住拖到目标输入区"><span class="target-puck" data-icon="crosshair"></span><span class="target-tag">目标</span><span id="targetLabel" class="target-name">按住拖到目标输入区</span></button>
-          <button id="targetEdit" class="target-edit-btn" type="button" aria-label="编辑目标备注或查看帮助" aria-haspopup="dialog" aria-controls="targetDialog" title="编辑目标备注或查看帮助" data-icon="edit"></button>
+          <button id="targetButton" class="target-drag-zone" type="button"><span class="target-status" aria-hidden="true"></span><span id="targetLabel" class="target-name">选择目标</span></button>
+          <button id="targetEdit" class="target-edit-btn" type="button" aria-label="目标备注与详情" title="目标备注与详情" data-icon="edit"></button>
         </div>
-        <span id="commandStatus" class="foot-status" hidden><span id="statusIndicator" class="status-indicator" aria-hidden="true"></span><span id="statusText" role="status" aria-live="polite" aria-atomic="true"></span></span>
-        <div class="foot-right">
-          <button id="settingsButton" class="foot-link" type="button" aria-haspopup="dialog" aria-controls="settingsDialog" title="打开发送设置"><span data-icon="preferences"></span>发送设置</button>
-          <span class="editor-metadata"><span id="positionText">行 1，列 1</span><span id="selectionText" hidden></span></span>
-          <span class="encoding-meta"><span id="encodingText">UTF-8</span> · <span id="newlineText">LF</span></span>
+        <span class="visually-hidden" id="positionText"></span><span class="visually-hidden" id="selectionText"></span>
+        <span class="visually-hidden" id="sendUnavailable"></span>
+        <div id="idleActions" class="send-actions">
+          <button id="sendButton" class="command-button command-primary" type="button">Send</button>
+          <button id="deliveryMenuButton" class="command-button command-primary" type="button" aria-label="发送选项" aria-controls="deliveryMenu" aria-haspopup="true" aria-expanded="false"><span data-icon="down"></span><i id="optionsActiveDot" hidden></i></button>
+          <div id="deliveryMenu" class="delivery-menu" hidden>
+            <button id="repeatButton" type="button" aria-pressed="false"><span data-icon="repeat"></span><span id="repeatLabel">循环发送</span><span id="repeatState" class="count-pill">关</span></button>
+            <button id="schedulesButton" type="button" aria-haspopup="dialog" aria-controls="schedulesDialog"><span data-icon="clock"></span>定时发送<span id="scheduleActiveCount" class="count-pill" hidden></span></button>
+            <button id="settingsButton" type="button" aria-haspopup="dialog" aria-controls="settingsDialog"><span data-icon="preferences"></span>发送设置</button>
+          </div>
+        </div>
+        <div id="runControls" class="send-actions" hidden>
+          <button id="pauseButton" class="command-button command-repeat" type="button"><span data-icon="pause"></span><span id="pauseLabel">暂停</span></button>
+          <button id="stopButton" class="command-button command-primary" type="button"><span data-icon="stop"></span>停止</button>
         </div>
       </footer>
+      </div>
     </section>
     <section class="app-window suite-tool-panel collector-view" id="collectorView" role="tabpanel" aria-labelledby="collectorTab" hidden>
-      <header class="sheet-header">
-        <h1 class="collector-title"><span class="suite-dot" id="logIndicator" aria-hidden="true"></span><span id="logStage">正在连接</span></h1>
-        <button type="button" id="logAction" class="command-button command-primary" disabled><span data-icon="play" id="logActionIcon"></span><span id="logActionText">开始采集</span></button>
-      </header>
-      <div class="collector-workspace">
-        <dl class="collector-stats" aria-label="采集统计">
-          <div><dt>日志行数</dt><dd id="logLineCount">0</dd></div>
-          <div><dt>日志大小</dt><dd id="logByteCount">0 B</dd></div>
-          <div><dt>采集时长</dt><dd id="logElapsed">00:00</dd></div>
-        </dl>
-        <div class="collector-detail">
-          <p id="logMessage" role="status" hidden></p>
-          <p id="logActivity" hidden></p>
-          <button class="command-button collector-secondary" id="logRetry" type="button" hidden>重新识别日志</button>
-          <button class="command-button collector-secondary" id="logConnect" type="button" hidden>重新连接采集引擎</button>
+      <section class="collector-stage" aria-label="目标与采集状态">
+        <div class="collector-stage-top">
+          <div class="target-anchor unbound" id="logTargetAnchor">
+            <button type="button" id="logTarget" class="target-drag-zone" title="按住并拖到 MobaXterm 会话，松开绑定"><span class="collector-target-icon" data-icon="crosshair"></span><span><strong id="logTargetTitle">选择会话</strong><span class="collector-stage-status"><span class="suite-dot" id="logIndicator" aria-hidden="true"></span><span id="logStage">正在连接</span></span></span></button>
+          </div>
+          <div class="collector-stage-actions">
+            <button class="command-button" id="logRetry" type="button" hidden>重新识别</button>
+            <button class="command-button" id="logConnect" type="button" hidden>重新连接</button>
+            <button type="button" id="logAction" class="command-button command-primary" disabled><span data-icon="play" id="logActionIcon"></span><span id="logActionText">开始采集</span></button>
+          </div>
         </div>
-        <div class="collector-saved" id="logSaved" hidden>
-          <span data-icon="file" aria-hidden="true"></span>
-          <button type="button" class="collector-filename" id="logSavedName" aria-controls="logCopyMenu"></button>
+        <dl class="collector-stats" aria-label="采集统计">
+          <div><dt>行数</dt><dd id="logLineCount">0</dd></div>
+          <div><dt>大小</dt><dd id="logByteCount">0 B</dd></div>
+          <div><dt>时长</dt><dd id="logElapsed">00:00</dd></div>
+        </dl>
+        <p class="collector-heartbeat"><span id="logActivity" hidden></span><span id="logMessage" role="status" hidden></span></p>
+      </section>
+      <section class="collector-archive" id="logRecent" aria-labelledby="logRecentTitle">
+        <header class="archive-heading">
+          <h2 id="logRecentTitle">已保存日志</h2>
+          <div class="collector-destination">
+            <button type="button" class="foot-link" id="logOutputPath" disabled><span data-icon="folder" data-copy-indicator></span><span id="logOutputText">—</span></button>
+            <button type="button" class="foot-link" id="logOutputChange" disabled>更改目录</button>
+          </div>
+        </header>
+        <div id="logRecentList"></div>
+        <p id="logArchiveEmpty">暂无已保存的日志</p>
           <form class="collector-rename" id="logRenameForm" hidden>
             <div class="collector-rename-field">
               <input id="logRenameName" aria-label="日志文件名（保留 .log 扩展名）" autocomplete="off" spellcheck="false">
@@ -142,119 +117,74 @@
             <button type="submit" class="icon-button" id="logRenameSave" data-icon="check" aria-label="保存文件名" title="保存文件名（Enter）"></button>
             <button type="button" class="icon-button" id="logRenameCancel" data-icon="close" aria-label="取消重命名" title="取消重命名（Esc）"></button>
           </form>
-          <button class="command-button collector-file-action" id="logCopyPath" type="button">复制路径</button>
-          <button class="command-button collector-file-action collector-secondary" id="logOpen" type="button">打开日志</button>
-        </div>
-        <section class="collector-recent" id="logRecent" aria-labelledby="logRecentTitle" hidden>
-          <h2 id="logRecentTitle">本次已保存</h2>
-          <ul id="logRecentList"></ul>
-        </section>
-      </div>
-      <footer class="sheet-footer">
-        <div class="target-anchor unbound" id="logTargetAnchor">
-          <button type="button" id="logTarget" class="target-drag-zone" title="按住并拖到 MobaXterm 会话，松开绑定" aria-label="拖选目标会话"><span class="target-puck" data-icon="crosshair"></span><span class="target-tag">目标</span><span class="target-name" id="logTargetTitle">按住拖到日志会话</span></button>
-        </div>
-        <div class="foot-right collector-destination">
-          <button type="button" class="foot-link" id="logOutputPath" disabled><span data-icon="folder" aria-hidden="true"></span><span id="logOutputText">—</span></button>
-          <button type="button" class="foot-link" id="logOutputChange" disabled>更改</button>
-        </div>
-      </footer>
+      </section>
     </section>
     <section class="app-window suite-tool-panel utility-view" id="timestampView" role="tabpanel" aria-labelledby="timestampTab" hidden>
-      <header class="sheet-header">
-        <h1 class="sheet-title">时间换算</h1>
-        <div class="seg-pill" id="tsUnitSeg" role="group" aria-label="时间戳单位">
-          <button type="button" data-u="s" aria-pressed="true">秒 (10位)</button>
-          <button type="button" data-u="ms" aria-pressed="false">毫秒 (13位)</button>
+      <section class="now-band" aria-label="实时时钟">
+        <div>
+          <div class="clock-readout"><button type="button" class="now-ts" id="nowTsVal" title="复制当前时间戳"></button><button type="button" class="icon-button" id="copyNowBtn" aria-label="复制当前时间戳" title="复制当前时间戳" data-icon="copy"></button></div>
+          <div class="now-human num" id="nowHumanVal"></div>
         </div>
-        <span class="spacer"></span>
-        <button type="button" class="btn" id="copyNowBtn">复制当前</button>
-        <button type="button" class="btn primary" id="fillNowBtn">填入此刻</button>
-      </header>
-
-      <div class="util-body">
-        <div class="now-band">
-          <div>
-            <button type="button" class="now-ts" id="nowTsVal" title="复制当前时间戳" aria-label="复制当前时间戳"></button>
-            <div class="now-human num" id="nowHumanVal"></div>
+        <div class="clock-controls">
+          <div class="seg-pill" id="tsUnitSeg" role="group" aria-label="时间戳单位">
+            <button type="button" data-u="s" aria-pressed="true">秒</button><button type="button" data-u="ms" aria-pressed="false">毫秒</button>
           </div>
-          <button type="button" class="btn ghost" id="togglePauseClock">暂停走时</button>
+          <button type="button" class="btn ghost" id="togglePauseClock" aria-pressed="false">暂停走时</button>
+          <button type="button" class="btn" id="fillNowBtn">填入此刻</button>
         </div>
-
-        <div class="conv-grid">
-          <div class="conv-row">
-            <label for="tsInput">时间戳</label>
-            <input class="f-input mono" id="tsInput" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="输入 10 位或 13 位 Unix 时间戳">
-            <button type="button" class="btn" id="tsToDateBtn">转日期</button>
-          </div>
-          <div class="conv-row">
-            <label for="dtInput">日期时间</label>
-            <input class="f-input mono" id="dtInput" spellcheck="false" autocomplete="off" placeholder="YYYY-MM-DD HH:mm:ss">
-            <button type="button" class="btn" id="dateToTsBtn">转时间戳</button>
-          </div>
-        </div>
-
-        <div class="conv-out">
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>本地时间</span><code id="resLocal">—</code></button>
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>UTC ISO</span><code id="resUtc">—</code></button>
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>相对时间</span><code id="resRelative">—</code></button>
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>Unix 秒 / 毫秒</span><code id="resUnix">—</code></button>
-        </div>
+      </section>
+      <div class="conv-grid">
+        <div class="conv-row"><label for="tsInput">时间戳</label><input class="f-input mono" id="tsInput" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="输入 10 位或 13 位 Unix 时间戳"><button type="button" class="btn" id="tsToDateBtn">转日期</button></div>
+        <div class="conv-row"><label for="dtInput">日期时间</label><input class="f-input mono" id="dtInput" spellcheck="false" autocomplete="off" placeholder="YYYY-MM-DD HH:mm:ss"><button type="button" class="btn" id="dateToTsBtn">转时间戳</button></div>
       </div>
-
-      <footer class="sheet-footer">
-        <span class="foot-status"><span class="status-dot ok"></span>本地离线换算 · 点击结果任意一行复制</span>
-        <div class="foot-right"><span id="tsZone"></span></div>
-      </footer>
+      <section class="result-section" aria-label="换算结果">
+        <div class="result-heading"><span id="tsPreviewHint">实时预览</span><span class="mono" id="tsZone"></span></div>
+        <div class="conv-out">
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>本地时间</span><code id="resLocal">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>UTC ISO</span><code id="resUtc">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>相对时间</span><code id="resRelative">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Unix 秒</span><code id="resUnixSec">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Unix 毫秒</span><code id="resUnixMs">—</code><span class="copy-slot" data-icon="copy"></span></button>
+        </div>
+      </section>
     </section>
 
     <section class="app-window suite-tool-panel utility-view" id="checksumView" role="tabpanel" aria-labelledby="checksumTab" hidden>
-      <header class="sheet-header">
-        <h1 class="sheet-title">校验与编码</h1>
-        <span class="spacer"></span>
-        <button type="button" class="btn ghost" id="hashClearBtn">清空</button>
-        <button type="button" class="btn primary" id="hashSampleBtn">填入示例</button>
+      <header class="checksum-heading">
+        <label for="hashInput">输入文本</label>
+        <div><button type="button" class="btn" id="hashClearBtn">清空</button><button type="button" class="btn" id="hashSampleBtn">填入示例</button></div>
       </header>
-
-      <div class="util-body">
-        <div class="field">
-          <label for="hashInput">输入文本（实时计算 UTF-8 字节、SHA-256、Base64 与 Hex）</label>
-          <textarea class="f-textarea" id="hashInput" spellcheck="false" placeholder="输入任意命令、报文或文本…">hello tools workbench</textarea>
-        </div>
-        <div class="conv-out">
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>SHA-256</span><code id="outSha256">—</code></button>
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>SHA-1</span><code id="outSha1">—</code></button>
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>Base64</span><code id="outB64">—</code></button>
-          <button type="button" class="conv-kv" title="点击复制" disabled><span>Hex (UTF-8)</span><code id="outHex">—</code></button>
-        </div>
+      <div class="checksum-input">
+        <textarea class="f-textarea" id="hashInput" spellcheck="false" placeholder="输入文本、命令或报文…"></textarea>
+        <span class="num" id="hashStats"></span>
       </div>
-
-      <footer class="sheet-footer">
-        <span class="foot-status"><span class="status-dot ok"></span><span class="num" id="hashStats"></span></span>
-        <div class="foot-right"><span>点击任意结果行复制</span></div>
-      </footer>
+      <section class="result-section" aria-label="校验结果">
+        <div class="conv-out">
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>SHA-256</span><code id="outSha256">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>SHA-1</span><code id="outSha1">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Base64</span><code id="outB64">—</code><span class="copy-slot" data-icon="copy"></span></button>
+          <button type="button" class="conv-kv" title="点击复制" disabled><span>Hex (UTF-8)</span><code id="outHex">—</code><span class="copy-slot" data-icon="copy"></span></button>
+        </div>
+      </section>
     </section>
 
     <section class="app-window suite-tool-panel utility-view" id="radixView" role="tabpanel" aria-labelledby="radixTab" hidden>
-      <header class="sheet-header">
-        <h1 class="sheet-title">进制转换</h1>
+      <div class="radix-stage" data-mode="num">
+        <div class="radix-left">
+          <div class="radix-bar">
         <div class="seg-pill" id="radixModeSeg" role="group" aria-label="转换模式">
           <button type="button" data-rm="num" aria-pressed="true">整值</button>
           <button type="button" data-rm="bytes" aria-pressed="false">逐字节</button>
         </div>
-        <span class="spacer"></span>
-        <button type="button" class="btn ghost" id="radixClearBtn">清零</button>
-        <button type="button" class="btn primary" id="radixCopyPrimaryBtn" data-copy-rx="hex">复制 HEX</button>
-      </header>
-
-      <div class="util-body">
+            <div><button type="button" class="btn mono" id="radixPrefixBtn" title="切换 0x / 0b / 0o 前缀" aria-pressed="true">0x</button><button type="button" class="btn ghost" id="radixClearBtn">清零</button></div>
+          </div>
         <div class="radix-opts">
           <div class="seg-pill" id="radixBitsSeg" role="group" aria-label="位宽">
             <button type="button" data-bw="0" aria-pressed="false">自动</button>
-            <button type="button" data-bw="8" aria-pressed="false">8位</button>
-            <button type="button" data-bw="16" aria-pressed="true">16位</button>
-            <button type="button" data-bw="32" aria-pressed="false">32位</button>
-            <button type="button" data-bw="64" aria-pressed="false">64位</button>
+            <button type="button" data-bw="8" aria-pressed="false">8</button>
+            <button type="button" data-bw="16" aria-pressed="true">16</button>
+            <button type="button" data-bw="32" aria-pressed="false">32</button>
+            <button type="button" data-bw="64" aria-pressed="false">64</button>
           </div>
           <span id="radixBytesHint" class="radix-hint" hidden>空格分隔逐字节互转 · ASCII 支持 \r \n \t \0 \xNN</span>
           <div class="radix-options-end">
@@ -262,33 +192,29 @@
               <button type="button" data-sg="u" aria-pressed="true">无符号</button>
               <button type="button" data-sg="s" aria-pressed="false" title="有符号补码">有符号</button>
             </div>
-            <button type="button" class="foot-link mono" id="radixPrefixBtn" title="切换 0x / 0b / 0o 前缀" aria-pressed="true">0x 开</button>
           </div>
         </div>
-
-        <div class="radix-stage" data-panel="calc" data-mode="num">
-          <div class="radix-left">
             <div class="radix-rows">
               <div class="radix-row">
-                <label class="radix-tag" for="rxHex">HEX<small aria-hidden="true">16</small></label>
+                <label class="radix-tag" for="rxHex">HEX</label>
                 <input class="radix-input" id="rxHex" data-radix-field="hex" aria-describedby="rxHexError" spellcheck="false" autocomplete="off" placeholder="如 0x1A2B 或 41 42">
                 <button type="button" class="btn ghost icon-only" data-copy-rx="hex" aria-label="复制 HEX" title="复制 HEX"><span data-icon="copy" aria-hidden="true"></span></button>
                 <span class="utility-error" id="rxHexError" role="status" hidden></span>
               </div>
               <div class="radix-row">
-                <label class="radix-tag" for="rxDec">DEC<small aria-hidden="true">10</small></label>
+                <label class="radix-tag" for="rxDec">DEC</label>
                 <input class="radix-input" id="rxDec" data-radix-field="dec" aria-describedby="rxDecError" spellcheck="false" autocomplete="off" placeholder="如 6699 或 65 66">
                 <button type="button" class="btn ghost icon-only" data-copy-rx="dec" aria-label="复制 DEC" title="复制 DEC"><span data-icon="copy" aria-hidden="true"></span></button>
                 <span class="utility-error" id="rxDecError" role="status" hidden></span>
               </div>
               <div class="radix-row">
-                <label class="radix-tag" for="rxBin">BIN<small aria-hidden="true">2</small></label>
+                <label class="radix-tag" for="rxBin">BIN</label>
                 <input class="radix-input" id="rxBin" data-radix-field="bin" aria-describedby="rxBinError" spellcheck="false" autocomplete="off" placeholder="如 0100 0001">
                 <button type="button" class="btn ghost icon-only" data-copy-rx="bin" aria-label="复制 BIN" title="复制 BIN"><span data-icon="copy" aria-hidden="true"></span></button>
                 <span class="utility-error" id="rxBinError" role="status" hidden></span>
               </div>
               <div class="radix-row">
-                <label class="radix-tag" for="rxOct">OCT<small aria-hidden="true">8</small></label>
+                <label class="radix-tag" for="rxOct">OCT</label>
                 <input class="radix-input" id="rxOct" data-radix-field="oct" aria-describedby="rxOctError" spellcheck="false" autocomplete="off" placeholder="如 101 或 101 102">
                 <button type="button" class="btn ghost icon-only" data-copy-rx="oct" aria-label="复制 OCT" title="复制 OCT"><span data-icon="copy" aria-hidden="true"></span></button>
                 <span class="utility-error" id="rxOctError" role="status" hidden></span>
@@ -301,34 +227,23 @@
               </div>
             </div>
 
-            <div class="radix-subtabs" id="radixSubTabs">
-              <div class="seg-pill" id="radixPanelSeg" role="group" aria-label="整值工具">
-                <button type="button" data-rp="calc" aria-pressed="true">计算键盘</button>
-                <button type="button" data-rp="bits">按位翻转</button>
-              </div>
-              <div class="seg-pill calc-base-seg" id="calcBaseSegInline" role="group" aria-label="键盘按键输入进制">
-                <button type="button" data-cb="16" aria-pressed="true">HEX</button>
-                <button type="button" data-cb="10">DEC</button>
-                <button type="button" data-cb="2">BIN</button>
-                <button type="button" data-cb="8">OCT</button>
-              </div>
-              <span class="spacer"></span>
-              <button type="button" class="calc-hist-btn" id="calcHistBtnInline" aria-controls="calcHistPop" aria-expanded="false">历史 <span class="mono" data-hist-cnt>0</span> ▾</button>
-            </div>
-
             <div class="bit-section" id="rxBitSection">
               <div class="bit-head">
-                <span>按位翻转（点击任意位即时反转 0 / 1）</span>
-                <span class="mono" id="rxBitSummary">16-bit · 无符号</span>
+                <span>按位翻转</span>
+                <span class="bit-meta"><span class="mono" id="rxBitSummary"></span><button type="button" class="foot-link num" id="radixFootMeta" title="复制容量摘要">2 字节</button></span>
               </div>
               <div class="bit-nibbles" id="rxBitGrid"></div>
             </div>
+        <div class="bit-section" id="rxAsciiQuickSection" hidden>
+          <div class="bit-head"><span>常用 ASCII 速查（点击插入到 ASCII 框）</span></div>
+          <div class="ascii-chips" id="asciiQuickChips"></div>
+        </div>
           </div>
 
           <div class="radix-right">
             <div class="calc-section" id="rxCalcSection">
               <div class="calc-head">
-                <span class="calc-title">计算器</span>
+
                 <div class="seg-pill calc-base-seg" id="calcBaseSeg" role="group" aria-label="键盘按键输入进制">
                   <button type="button" data-cb="16" aria-pressed="true">HEX</button>
                   <button type="button" data-cb="10">DEC</button>
@@ -339,7 +254,7 @@
                 <button type="button" class="calc-hist-btn" id="calcHistBtn" aria-controls="calcHistPop" aria-expanded="false">历史 <span class="mono" data-hist-cnt>0</span> ▾</button>
               </div>
 
-              <input class="calc-expr-input" id="calcExprInput" aria-label="计算器表达式输入" aria-describedby="calcErr" spellcheck="false" autocomplete="off">
+              <div class="calc-display"><div id="calcSubExpr"></div><input class="calc-expr-input" id="calcExprInput" aria-label="计算器表达式输入" aria-describedby="calcErr" spellcheck="false" autocomplete="off"></div>
               <span class="calc-err" id="calcErr" role="status" hidden></span>
 
               <div class="calc-hist-anchor">
@@ -356,12 +271,10 @@
                 <button type="button" class="calc-chip" data-cmem="KB" title="当前操作数 × 1024">×KB</button>
                 <button type="button" class="calc-chip" data-cmem="MB" title="当前操作数 × 1024²">×MB</button>
                 <button type="button" class="calc-chip" data-cmem="GB" title="当前操作数 × 1024³">×GB</button>
-                <span class="calc-mem-sep"></span>
                 <button type="button" class="calc-chip" data-calign="+4K" title="当前值 + 0x1000">+4K</button>
                 <button type="button" class="calc-chip" data-calign="-4K" title="当前值 - 0x1000">-4K</button>
                 <button type="button" class="calc-chip" data-calign="up4K" title="4KB 向上对齐">4K↑</button>
                 <button type="button" class="calc-chip" data-calign="down4K" title="4KB 向下对齐">4K↓</button>
-                <span class="calc-mem-sep"></span>
                 <button type="button" class="calc-chip" data-cact="(">(</button>
                 <button type="button" class="calc-chip" data-cact=")">)</button>
                 <button type="button" class="calc-chip" data-cop="%" title="取模">%</button>
@@ -407,16 +320,6 @@
           </div>
         </div>
 
-        <div class="bit-section" id="rxAsciiQuickSection" hidden>
-          <div class="bit-head"><span>常用 ASCII 速查（点击插入到 ASCII 框）</span></div>
-          <div class="ascii-chips" id="asciiQuickChips"></div>
-        </div>
-      </div>
-
-      <footer class="sheet-footer">
-        <span class="foot-status"><span class="status-dot ok"></span><span id="radixFootNote">五个输入框全部支持实时双向联动</span></span>
-        <div class="foot-right"><button type="button" class="foot-link num" id="radixFootMeta" title="复制容量摘要">2 字节</button></div>
-      </footer>
     </section>
     </div>
   </main>
@@ -426,7 +329,7 @@
   <div class="suite-catalog-list" id="toolCatalogList">
     <p id="toolCatalogEmpty" class="suite-catalog-empty" role="status" hidden>没有匹配的工具</p>
   </div>
-  <footer class="catalog-footer"><span id="toolCatalogStats"></span><span>图钉固定到左侧栏</span></footer>
+
   <span id="toolCatalogSelection" class="visually-hidden" role="status"></span>
 </dialog>
 <div class="suite-copy-menu" id="logCopyMenu" popover="manual" role="group" aria-label="日志文件操作">
@@ -437,7 +340,7 @@
   <button type="button" id="logRenameFromMenu">重命名</button>
 </div>
 <dialog id="utilityHelpDialog" class="dialog help-dialog" aria-labelledby="utilityHelpTitle">
-  <div class="dialog-heading"><h2 id="utilityHelpTitle" tabindex="-1" autofocus></h2><button type="button" class="icon-button" data-close="utilityHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
+  <div class="dialog-heading"><img class="help-brand" src="../assets/workbench.svg" alt=""><h2 id="utilityHelpTitle" tabindex="-1" autofocus></h2><button type="button" class="icon-button" data-close="utilityHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
   <div id="utilityHelpBody" class="help-content"></div>
   <div class="dialog-footer"><button type="button" class="primary-button" data-close="utilityHelpDialog">知道了</button></div>
 </dialog>
@@ -456,10 +359,10 @@
   <p>点击「填入示例」可查看结果。点击任意输出行可复制对应值。</p>
 </template>
 <dialog id="logHelpDialog" class="dialog help-dialog" aria-labelledby="logHelpTitle">
-  <div class="dialog-heading"><h2 id="logHelpTitle" tabindex="-1" autofocus>采集指定会话的日志</h2><button class="icon-button" data-close="logHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
+  <div class="dialog-heading"><img class="help-brand" src="../assets/workbench.svg" alt=""><h2 id="logHelpTitle" tabindex="-1" autofocus>采集指定会话的日志</h2><button class="icon-button" data-close="logHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
   <div class="help-content">
     <p><strong>开启会话日志</strong>。在 MobaXterm 的 Settings → Configuration → Terminal 中启用 “Log terminal output to the following directory”，然后重新连接会话。</p>
-    <p><strong>拖选目标会话</strong>。按住左下角「目标」按钮，拖到目标的显示区、输入区或同一会话页面后松开。分屏时选择目标所在的那一格。按 Esc 取消。</p>
+    <p><strong>拖选目标会话</strong>。按住「选择会话」，拖到目标的显示区、输入区或同一会话页面后松开。分屏时选择目标所在的那一格。按 Esc 取消。</p>
     <p><strong>保存与管理</strong>。点击「停止并保存」生成独立日志。单击名称复制文件名，双击名称重命名。右键可打开所在目录或复制绝对路径。单击保存目录可复制路径。</p>
   </div>
   <div class="dialog-footer"><button class="primary-button" data-close="logHelpDialog">知道了</button></div>
@@ -541,10 +444,10 @@
     </form>
   </div>
 </dialog>
-<dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle" tabindex="-1" autofocus>发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>用于右上角「重复」或「循环」按钮</p></div><div class="select-wrap"><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select><span data-icon="down" aria-hidden="true"></span></div></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="secondary-button" type="button" data-close="settingsDialog">取消</button><button class="primary-button" type="submit">完成</button></div></form></dialog>
+<dialog id="settingsDialog" class="dialog settings-dialog" aria-labelledby="settingsTitle"><form id="settingsForm"><div class="dialog-heading"><div><h2 id="settingsTitle" tabindex="-1" autofocus>发送设置</h2><p>调整命令的投递方式与节奏</p></div><button type="button" class="icon-button" data-close="settingsDialog" aria-label="关闭设置" data-icon="close"></button></div><div class="settings-body"><div class="setting-row"><div><label for="enterToggle">发送后回车</label><p>每条命令发送完成后按下 Enter</p></div><input id="enterToggle" class="switch" type="checkbox" checked></div><div class="setting-row"><div><label for="characterIntervalInput">字符间隔</label><p>单条命令内每个字符之间的等待时间；0 最快</p></div><div class="unit-input"><input id="characterIntervalInput" type="number" min="0" max="1000" value="2" required><span>ms</span></div></div><div class="setting-row"><div><label for="intervalInput">命令间隔</label><p>相邻命令与跨轮之间的等待时间</p></div><div class="unit-input"><input id="intervalInput" type="number" min="50" max="600000" value="500" required><span>ms</span></div></div><div class="setting-row"><div><label for="repeatSelect">重复发送模式</label><p>在 Send 菜单开启后生效</p></div><div class="select-wrap"><select id="repeatSelect"><option value="count">指定次数</option><option value="loop" selected>持续循环</option></select><span data-icon="down" aria-hidden="true"></span></div></div><div id="roundsRow" class="setting-row" hidden><div><label for="roundsInput">发送轮数</label><p>每轮按顺序发送当前命令或选区</p></div><input id="roundsInput" class="number-input" type="number" min="1" max="100000" value="10" required></div><div class="setting-row prefix-row"><div><label for="prefixInput">整行注释前缀</label><p>用英文逗号分隔</p></div><input id="prefixInput" class="prefix-input" value="#, //, ;"></div><div class="setting-row theme-row"><label>界面主题</label><div class="segmented" role="group" aria-label="界面主题"><button type="button" data-theme="system" class="active">跟随系统</button><button type="button" data-theme="light">浅色</button><button type="button" data-theme="dark">深色</button></div></div></div><div class="dialog-footer"><span class="settings-footnote">普通「发送」只发送一轮；首条立即发送</span><button class="secondary-button" type="button" data-close="settingsDialog">取消</button><button class="primary-button" type="submit">完成</button></div></form></dialog>
 <dialog id="targetDialog" class="dialog target-dialog" aria-labelledby="targetTitle"><div class="dialog-heading"><div><h2 id="targetTitle" tabindex="-1" autofocus>绑定其他应用的输入区</h2><p>按住左下角「目标」按钮，直接拖到目标输入区后释放，无需长按等待。Windows MobaXterm 可拖到会话显示区。</p></div><button class="icon-button" data-close="targetDialog" aria-label="取消选择" data-icon="close"></button></div><div class="help-content"><div id="targetNoteRow" class="target-note-row" hidden><label for="targetAlias">目标备注</label><input id="targetAlias" maxlength="80" placeholder="例如：会话1 · UART"><p>仅修改显示名称，发送仍固定到原输入区。</p></div><p>选择实际的文本框或终端输入区。Windows MobaXterm 可拖到目标会话页面的显示区或输入区，分屏时拖到具体那一格会话内。绑定后点击命令，或选择多行，再按发送。MobaXterm 会显示绑定会话的连接 IP 和端口；无法确认地址时保留会话名称。MobaXterm / PuTTY 绑定到具体终端，会话切换后仍发送到原会话。支持系统页签识别的其他终端会先恢复绑定页签；无法区分会话时会提示。目标关闭、发送中会话或焦点改变、权限不足时，会停止剩余任务。</p><p>Mac 首次使用需在系统设置的「辅助功能」中添加并允许本应用，然后退出并重新打开应用。</p></div><div class="dialog-footer"><button id="accessibilityButton" class="secondary-button">打开辅助功能设置</button><button class="primary-button" data-close="targetDialog">知道了</button></div></dialog>
 <aside id="updateCard" class="update-card" hidden aria-labelledby="updateCardTitle">
-  <header><h2 id="updateCardTitle" aria-live="polite"></h2><button id="collapseUpdate" class="icon-button" type="button" data-icon="minimize" aria-label="收起更新提醒" title="收起到版本角标"></button></header>
+  <header><h2 id="updateCardTitle" aria-live="polite"></h2><button id="collapseUpdate" class="icon-button" type="button" data-icon="close" aria-label="收起更新提醒" title="收起到版本角标"></button></header>
   <p id="updateSummary"></p>
   <progress id="updateCardProgress" max="100" hidden aria-label="升级包下载进度"></progress>
   <div class="update-card-actions">
@@ -557,7 +460,7 @@
   </div>
 </aside>
 <dialog id="updateDialog" class="dialog update-dialog" aria-labelledby="updateTitle">
-  <h2 id="updateTitle" tabindex="-1" autofocus>版本与更新</h2>
+  <div class="dialog-heading"><img class="update-brand" src="../assets/workbench.svg" alt=""><h2 id="updateTitle" tabindex="-1" autofocus>三级包 · 版本与更新</h2><button id="closeUpdate" class="icon-button" type="button" aria-label="关闭" data-icon="close"></button></div>
   <div id="updateBody">
     <p id="updateCurrent">当前版本</p>
     <p id="updateStatus" role="status" aria-live="polite"></p>
@@ -571,12 +474,12 @@
     <button id="installUpdate" class="primary-button" type="button" hidden>立即下载</button>
     <button id="cancelUpdateDownload" class="secondary-button" type="button" hidden>取消下载</button>
     <button id="updateReleasePage" class="secondary-button" type="button" hidden>打开发布页面</button>
-    <button id="closeUpdate" class="secondary-button" type="button">关闭</button>
   </div>
 </dialog>
-<dialog id="quitDialog" class="dialog close-dialog" aria-labelledby="quitTitle"><div class="dialog-heading"><div><h2 id="quitTitle">保存修改后退出？</h2><p id="quitDescription"></p></div></div><div class="close-actions"><button id="cancelQuit" class="secondary-button">取消退出</button><button id="discardQuit" class="secondary-button">不保存退出</button><button id="saveQuit" class="primary-button">保存并退出</button></div></dialog>
+<dialog id="quitDialog" class="dialog close-dialog" aria-labelledby="quitTitle"><div class="dialog-heading"><div><h2 id="quitTitle">保存修改后退出三级包？</h2><p id="quitDescription"></p></div></div><div class="close-actions"><button id="cancelQuit" class="secondary-button">取消退出</button><button id="discardQuit" class="secondary-button">不保存退出</button><button id="saveQuit" class="primary-button">保存并退出</button></div></dialog>
 <dialog id="closeDialog" class="dialog close-dialog" aria-labelledby="closeTitle"><div class="dialog-heading"><div><h2 id="closeTitle">保存文件修改？</h2><p id="closeDescription"></p></div></div><div class="close-actions"><button id="cancelClose" class="secondary-button">取消</button><button id="discardClose" class="secondary-button">不保存关闭</button><button id="saveClose" class="primary-button">保存并关闭</button></div></dialog>
-<dialog id="helpDialog" class="dialog help-dialog" aria-labelledby="helpTitle"><div class="dialog-heading"><div><h2 id="helpTitle" tabindex="-1" autofocus>让命令，落在正确的位置</h2><p>命令定向工具 · 桌面版</p></div><button class="icon-button" data-close="helpDialog" aria-label="关闭说明" data-icon="close"></button></div><div class="help-content"><p>按住左下角「目标」按钮，直接拖到目标后松开，点击命令或选中多行，再按发送。没有选区时，每次发送后会自动移到下一条有效命令。普通「发送」只发送一轮。点击右上角「重复」或「循环」，按设置发送当前命令或选区；字符间隔控制单条命令的输入速度，命令间隔控制相邻命令和跨轮等待。可随时暂停或停止。</p><p>「定时发送」支持多个独立任务。每个任务可绑定不同目标，倒计时后或在指定时间发送一次，并显示状态和剩余时间。暂停、编辑或删除仅影响该任务。系统睡眠错过的时间不会补发。每次启动只发送一轮全部指令。后台目标可同时发送，需要焦点的目标按整条指令排队。选择的指令保存为独立副本，标题、空行及整行注释会被忽略。请保持应用运行，重启后需重新绑定并启动。</p><dl><div><dt>保存当前文件</dt><dd><kbd>Ctrl S</kbd></dd></div><div><dt>发送当前内容</dt><dd><kbd>Ctrl Enter</kbd></dd></div><div><dt>查找文本</dt><dd><kbd>Ctrl F</kbd></dd></div><div><dt>关闭浮层 / 停止发送</dt><dd><kbd>Esc</kbd></dd></div></dl><div class="help-note">打开 UTF-8 TXT 支持多选；保存会写回原文件并保留原来的 BOM 和换行格式。发送时会固定当前目标与内容；暂停保留进度，停止取消剩余任务。Mac 需要辅助功能权限。不同终端的输入兼容性需要实际验证。</div></div><div class="dialog-footer"><span class="settings-footnote">不建立 SSH 或串口连接</span><button class="primary-button" data-close="helpDialog">知道了</button></div></dialog>
+<dialog id="helpDialog" class="dialog help-dialog" aria-labelledby="helpTitle"><div class="dialog-heading"><img class="help-brand" src="../assets/workbench.svg" alt=""><div><h2 id="helpTitle" tabindex="-1" autofocus>命令定向使用说明</h2><p>三级包</p></div><button class="icon-button" data-close="helpDialog" aria-label="关闭说明" data-icon="close"></button></div><div class="help-content"><p>按住左下角「目标」按钮，直接拖到目标后松开，点击命令或选中多行，再按发送。发送完成后，光标停在下一条有效命令。关闭循环时，Send 只发送一轮。从 Send 旁的菜单选择循环或重复发送，按设置发送当前命令或选区；字符间隔控制单条命令的输入速度，命令间隔控制相邻命令和跨轮等待。可随时暂停或停止。</p><p>「定时发送」支持多个独立任务。每个任务可绑定不同目标，倒计时后或在指定时间发送一次，并显示状态和剩余时间。暂停、编辑或删除仅影响该任务。系统睡眠错过的时间不会补发。每次启动只发送一轮全部指令。后台目标可同时发送，需要焦点的目标按整条指令排队。选择的指令保存为独立副本，标题、空行及整行注释会被忽略。请保持应用运行，重启后需重新绑定并启动。</p><dl><div><dt>保存当前文件</dt><dd><kbd>Ctrl S</kbd></dd></div><div><dt>发送当前内容</dt><dd><kbd>Ctrl Enter</kbd></dd></div><div><dt>查找文本</dt><dd><kbd>Ctrl F</kbd></dd></div><div><dt>关闭浮层 / 停止发送</dt><dd><kbd>Esc</kbd></dd></div></dl><div class="help-note">打开 UTF-8 TXT 支持多选；保存会写回原文件并保留原来的 BOM 和换行格式。发送时会固定当前目标与内容；暂停保留进度，停止取消剩余任务。Mac 需要辅助功能权限。不同终端的输入兼容性需要实际验证。</div></div><div class="dialog-footer"><span class="settings-footnote">不建立 SSH 或串口连接</span><button class="primary-button" data-close="helpDialog">知道了</button></div></dialog>
+<span id="copyStatus" class="visually-hidden" role="status"></span>
 <div id="toast" class="toast" role="status" hidden></div>
 <script type="module" src="app.js"></script>
 </body></html>

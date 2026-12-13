@@ -11,10 +11,15 @@ const {createBackend}=require('./native/index.cjs');
 const {Updates,releasePage,launchWindowsInstaller}=require('./updates.cjs');
 const {restoreSession,saveSession}=require('./session.cjs');
 const {LogWorker,workerCommand}=require('./log-worker.cjs');
-app.setName('工具工作台');
+// v0.2.8 selected this directory before Chromium opened its session or lock.
+const legacyProfileName='工具工作台';
+const productName='三级包';
 const profile=app.commandLine.getSwitchValue('user-data-dir');
 const backgroundSuite=path.isAbsolute(profile)&&app.commandLine.hasSwitch('workbench-background-suite');
-if(path.isAbsolute(profile))app.setPath('userData',profile);
+const store=path.isAbsolute(profile)?profile:path.join(app.getPath('appData'),legacyProfileName);
+app.setPath('userData',store);
+app.setPath('sessionData',store);
+app.setName(productName);
 if(backgroundSuite){
   app.disableHardwareAcceleration();
   if(process.platform==='darwin')app.setActivationPolicy('accessory');
@@ -69,34 +74,22 @@ async function requestClose(reason='quit'){
   }
   closing=true;closeReason=reason;
   try{
-    if(reason==='update'){
-      const work=[
-        log.state.active?'停止采集并保存日志':null,
-        queue.run||schedules.snapshot().some(job=>job.enabled)?'停止发送任务':null,
-      ].filter(Boolean);
-      emit('desktop:request-close',{reason,work});
-      return true;
-    }
-    cancelPick();
-    if(log.state.active){
-      const confirm=await dialog.showMessageBox(win,{type:'question',message:'正在采集',
-        detail:'退出将停止采集并保存日志，确定退出吗？',
-        buttons:['取消','继续'],defaultId:0,cancelId:0,noLink:true});
-      if(confirm.response!==1){resetClose();return false;}
-    }
-    await Promise.all([queue.stop(),schedules.stopAll()]);
-    emit('desktop:request-close',{reason});
+    if(reason==='quit')cancelPick();
+    const work=[
+      log.state.active?'停止采集并保存日志':null,
+      queue.run||schedules.snapshot().some(job=>job.enabled)?'停止发送任务':null,
+    ].filter(Boolean);
+    emit('desktop:request-close',{reason,work});
     return true;
   }catch(error){resetClose();throw error;}
 }
 app.on('second-instance',()=>{if(win&&!backgroundSuite){if(win.isMinimized())win.restore();win.show();win.focus();}});
 app.whenReady().then(async()=>{
-  const store=app.getPath('userData');
   const scheduleFile=path.join(store,'schedules.json');
   const windowSettings=path.join(store,'window.json');
   sessionFile=path.join(store,'session.json');
   await fs.mkdir(store,{recursive:true});
-  if(process.platform==='win32'){
+  if(process.platform==='win32'&&!backgroundSuite){
     const legacy=path.join(app.getPath('appData'),'命令定向');
     for(const file of [sessionFile,scheduleFile]){
       try{await fs.copyFile(path.join(legacy,path.basename(file)),file,require('node:fs').constants.COPYFILE_EXCL);}
@@ -105,7 +98,7 @@ app.whenReady().then(async()=>{
   }
   restored=await restoreSession(sessionFile,files);
   const preferences=await readSettings(windowSettings);
-  const legacyWindow=process.platform==='win32'?await readSettings(path.join(process.env.APPDATA||app.getPath('appData'),'LogCollector','config.json')):{};
+  const legacyWindow=process.platform==='win32'&&!backgroundSuite?await readSettings(path.join(process.env.APPDATA||app.getPath('appData'),'LogCollector','config.json')):{};
   let windowWrite=Promise.resolve(),windowSaveTimer;
   function saveWindow(){
     clearTimeout(windowSaveTimer);
@@ -151,7 +144,7 @@ app.whenReady().then(async()=>{
   queue.on('state',state=>{emit('desktop:queue',state);emitToolActivity();});
   schedules.on('state',state=>{emit('desktop:schedules',state);emitToolActivity();});
   schedules.on('groups',groups=>emit('desktop:schedule-groups',groups));
-  log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json')});
+  log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json'),isolated:backgroundSuite});
   log.on('state',(state,rename)=>{
     if(rename){
       savedLogs.delete(rename.file);
@@ -166,7 +159,7 @@ app.whenReady().then(async()=>{
   const position={x:saved.x,y:saved.y};
   const visible=Number.isInteger(saved.x)&&Number.isInteger(saved.y)&&screen.getAllDisplays().some(({workArea:r})=>
     saved.x<=r.x+r.width-48&&saved.x+width>=r.x+48&&saved.y>=r.y&&saved.y<=r.y+r.height-40);
-  win=new BrowserWindow({width,height,...(visible?position:{}),minWidth:560,minHeight:440,title:'工具工作台',icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#f1f2f4',show:false,frame:false,
+  win=new BrowserWindow({width,height,...(visible?position:{}),minWidth:560,minHeight:440,title:productName,icon:path.join(__dirname,'../assets/workbench.png'),backgroundColor:'#eef1f5',show:false,frame:false,
     focusable:!backgroundSuite,
     webPreferences:{preload:path.join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true,backgroundThrottling:!backgroundSuite,offscreen:backgroundSuite}});
   if((preferences.pinned??legacyWindow.always_on_top)===true)win.setAlwaysOnTop(true);
@@ -220,10 +213,11 @@ app.whenReady().then(async()=>{
     const results=[];for(const file of selection.filePaths){try{results.push(await files.open(file));}catch(error){await dialog.showMessageBox(win,{type:'error',message:`无法打开 ${path.basename(file)}`,detail:error.message});}}
     return results;
   });
-  handle('desktop:save',async(id,text)=>{
+  handle('desktop:save',async(id,text,options={})=>{
     unlocked();if(typeof id!=='string')throw new Error('文件标识无效');
     try{return await files.save(id,text);}catch(error){
       if(error.code!=='FILE_CHANGED')throw error;
+      if(options?.automatic||backgroundSuite)throw error;
       const choice=await dialog.showMessageBox(win,{type:'warning',message:'原文件已被其他程序修改',detail:'覆盖将替换磁盘上的内容。取消可保留你在本工具中的修改。',buttons:['取消','覆盖原文件'],defaultId:0,cancelId:0,noLink:true});
       if(choice.response!==1)return {cancelled:true};return files.save(id,text,{overwrite:true});
     }
@@ -246,7 +240,7 @@ app.whenReady().then(async()=>{
     const scheduleId=scope==='schedule'?options.scheduleId:undefined;
     if(closing)throw new Error('正在退出');
     if(scheduleId!==undefined)schedules.get(scheduleId);
-    unlocked();if(!backend.permission())throw new Error('请先在系统设置 → 隐私与安全性 → 辅助功能中允许「命令定向」，再重新拖选目标。');
+    unlocked();if(!backend.permission())throw new Error('请先在系统设置 → 隐私与安全性 → 辅助功能中允许「三级包」，再重新拖选目标。');
     cancelPick();return new Promise((resolve,reject)=>{
       const started=Date.now(),epoch=pickEpoch;picker={kind:'command',resolve,reject,timer:setInterval(()=>{
         const current=picker;
@@ -272,6 +266,22 @@ app.whenReady().then(async()=>{
   });
   handle('desktop:cancel-pick',()=>{if(picker?.kind!=='log')cancelPick();});
   handle('desktop:log-state',()=>log.state);
+  handle('desktop:log-archive',async()=>{
+    const output=log.state.output;
+    if(!path.isAbsolute(output||'')||log.state.active)return [];
+    const entries=await fs.readdir(output,{withFileTypes:true}).catch(error=>{
+      if(error.code==='ENOENT')return [];
+      throw error;
+    });
+    const items=await Promise.all(entries.filter(entry=>entry.isFile()&&/\.log$/i.test(entry.name)).map(async entry=>{
+      const file=path.join(output,entry.name);
+      const info=await fs.lstat(file).catch(()=>null);
+      if(!info?.isFile())return;
+      savedLogs.add(file);
+      return {file,bytes:info.size,stamp:info.mtimeMs};
+    }));
+    return items.filter(Boolean);
+  });
   handle('desktop:log-connect',()=>{if(!closing)log.connect();return log.state;});
   handle('desktop:log-pick',()=>{
     logIdle();
@@ -357,14 +367,16 @@ app.whenReady().then(async()=>{
   handle('desktop:start',options=>{if(closing)throw new Error('请先完成退出或升级确认');if(picker)throw new Error('请先完成目标拾取');return queue.start(options||{});});
   handle('desktop:pause',()=>queue.pause());handle('desktop:resume',()=>queue.resume());handle('desktop:stop',()=>queue.stop());
   handle('desktop:close-prepare',async()=>{
-    if(!closing||closeReason!=='update')return false;
+    if(!closing)return false;
+    const installing=closeReason==='update';
     try{
       cancelPick();
       await Promise.all([queue.stop(),schedules.stopAll()]);
       return true;
     }catch(error){
       resetClose();
-      updates.fail('install',error);
+      if(installing)updates.fail('install',error);
+      else throw error;
       return false;
     }
   });
@@ -395,14 +407,14 @@ app.whenReady().then(async()=>{
   });
   const edit={label:'编辑',submenu:[{role:'undo',label:'撤销'},{role:'redo',label:'重做'},{type:'separator'},{role:'cut',label:'剪切'},{role:'copy',label:'复制'},{role:'paste',label:'粘贴'},{role:'selectAll',label:'全选'}]};
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(process.platform==='darwin'?[{label:'工具工作台',submenu:[{role:'about',label:'关于工具工作台'},{type:'separator'},{role:'hide',label:'隐藏工具工作台'},{role:'hideOthers',label:'隐藏其他应用'},{role:'unhide',label:'显示全部'},{type:'separator'},{label:'退出工具工作台',accelerator:'Cmd+Q',click:()=>void requestClose()}]}]:[]),
+    ...(process.platform==='darwin'?[{label:productName,submenu:[{role:'about',label:'关于三级包'},{type:'separator'},{role:'hide',label:'隐藏三级包'},{role:'hideOthers',label:'隐藏其他应用'},{role:'unhide',label:'显示全部'},{type:'separator'},{label:'退出三级包',accelerator:'Cmd+Q',click:()=>void requestClose()}]}]:[]),
     {label:'文件',submenu:[{label:'打开…',accelerator:'CmdOrCtrl+O',click:()=>emit('desktop:open-request')},{label:'保存',accelerator:'CmdOrCtrl+S',click:()=>emit('desktop:save-request')},{type:'separator'},{label:'关闭窗口',accelerator:'CmdOrCtrl+W',click:()=>void requestClose()}]},edit,
     {label:'窗口',submenu:[{role:'minimize',label:'最小化'},{role:'zoom',label:'缩放'}]}
   ]));
   if(process.platform!=='darwin')win.removeMenu();
   log.connect();
   void win.loadURL(page);
-}).catch(error=>{log?.close();console.error(error);if(!backgroundSuite)dialog.showErrorBox('无法启动工具工作台',error.stack||error.message);app.exit(1);});
+}).catch(error=>{log?.close();console.error(error);if(!backgroundSuite)dialog.showErrorBox('无法启动三级包',error.stack||error.message);app.exit(1);});
 app.on('before-quit',event=>{if(win&&!approvedClose){event.preventDefault();void requestClose();}});
 app.on('window-all-closed',()=>app.quit());
 }

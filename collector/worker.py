@@ -25,10 +25,10 @@ def read_requests(requests):
         requests.put(None)
 
 
-def run(config):
+def run(config, isolated=False):
     configure_dpi()
     requests = queue.Queue()
-    collector = Collector(config, lambda state: write({'state': state}))
+    collector = Collector(config, lambda state: write({'state': state}), isolated=isolated)
     operations = {
         'state': lambda _: None,
         'bind': collector.bind,
@@ -69,4 +69,6 @@ def run(config):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', type=Path, required=True)
-    run(parser.parse_args().config)
+    parser.add_argument('--isolated', action='store_true')
+    args = parser.parse_args()
+    run(args.config, args.isolated)
