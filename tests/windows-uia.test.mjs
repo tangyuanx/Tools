@@ -1,7 +1,9 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';import {PassThrough,Writable} from 'node:stream';
 import {createRequire} from 'node:module';
-const {AutomationWorker}=createRequire(import.meta.url)('../electron/native/windows-uia.cjs');
+const require=createRequire(import.meta.url);
+const {AutomationWorker}=require('../electron/native/windows-uia.cjs');
+const {createBackend}=require('../electron/native/windows.cjs');
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture(t){
   t.mock.timers.enable({apis:['setTimeout']});
@@ -14,6 +16,33 @@ function fixture(t){
   }});
   t.after(()=>worker.dispose());return {worker,children};
 }
+function warmupPicker(worker){
+  const libraries={func:()=>()=>assert.fail('picker warmup called a Win32 target API')};
+  const koffi={load:()=>libraries,struct(){},proto(){}};
+  return createBackend({koffi,worker}).warmupPicker();
+}
+test('warming the worker sends no requests and a concurrent first pick reuses it',async t=>{
+  const {worker,children}=fixture(t);
+  const ready=warmupPicker(worker);
+  const pick=worker.call('pick',{x:10,y:20});
+  assert.equal(children.length,1);
+  const [child]=children;
+  assert.deepEqual(child.requests,[]);
+  child.reply({type:'ready'});await ready;await flush();
+  assert.deepEqual(child.requests,[{id:1,method:'pick',x:10,y:20}]);
+  child.reply({id:1,ok:true,value:{targetId:'checked'}});
+  assert.deepEqual(await pick,{targetId:'checked'});
+});
+test('a failed warmup does not prevent a later pick from starting a fresh worker',async t=>{
+  const {worker,children}=fixture(t);
+  const failed=assert.rejects(warmupPicker(worker),/服务已停止/);
+  children[0].emit('error',new Error('unavailable'));await failed;
+  const pick=worker.call('pick');
+  assert.equal(children.length,2);assert.deepEqual(children[0].requests,[]);
+  children[1].reply({type:'ready'});await flush();
+  children[1].reply({id:1,ok:true,value:{targetId:'checked'}});
+  assert.deepEqual(await pick,{targetId:'checked'});
+});
 test('UIA waits for cold startup readiness without spending the request deadline',async t=>{
   const {worker,children}=fixture(t),first=worker.call('verify',{targetId:'one'}),second=worker.call('verify',{targetId:'two'});
   assert.equal(children.length,1);const child=children[0];

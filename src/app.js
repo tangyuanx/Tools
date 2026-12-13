@@ -1,6 +1,6 @@
 import {linesOf,sceneName,validCommand,scenesOf,sendPlan} from './core.js';
 import {literalMatches} from './search.js';
-import {bindTargetDrag} from './target-drag.js';
+import {bindTargetDrag,pickHint} from './target-drag.js';
 import {initSchedules} from './schedules.js';
 import {initUpdates} from './updates.js';
 import {initSuite} from './suite.js';
@@ -81,7 +81,7 @@ function renderTarget(){
   const endpoint=address
     ? `${address.includes(':')?'['+address+']':address}${target.sessionPort?':'+target.sessionPort:''}`
     : '';
-  const name=picking?'松开绑定 · Esc 取消':target
+  const name=picking?pickHint[picking]:target
     ?target.alias||[target.name,endpoint,session||target.title].filter((part,index,all)=>part&&all.indexOf(part)===index).join(' · ')
     :'选择目标';
   $('targetAnchor').classList.toggle('unbound',!target);
@@ -607,7 +607,7 @@ function setPicking(value){
 }
 
 async function beginTargetPick(){
-  setPicking(true);
+  setPicking('dragging');
   try{
     const picked=await desktop.pickTarget();
     if(!picked.cancelled){
@@ -620,6 +620,9 @@ async function beginTargetPick(){
     setPicking(false);
   }
 }
+desktop.onPickReleased?.(scope=>{
+  if(scope==='manual'&&picking==='dragging')setPicking('confirming');
+});
 const targetDrag=bindTargetDrag($('targetButton'),{
   canStart:()=>!run&&!picking&&!$('targetDialog').open,
   onDrag:()=>void beginTargetPick(),

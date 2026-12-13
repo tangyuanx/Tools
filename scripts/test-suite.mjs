@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 
 const require=createRequire(import.meta.url);
 const {_electron:electron}=require('playwright');
+const {version:expectedVersion}=require('../package.json');
 const root=path.resolve(fileURLToPath(new URL('../',import.meta.url)));
 const installed=process.argv[2]?path.resolve(process.argv[2]):undefined;
 const temp=await mkdtemp(path.join(os.tmpdir(),'tools-workbench-'));
@@ -120,7 +121,7 @@ try{
   }
   await command.waitFor();
   assert.deepEqual(await order(),['commandTab','collectorTab',...utilityTabs]);
-  assert.equal(await page.locator('#updateButton').textContent(),'v0.3.0');
+  assert.equal(await page.locator('#updateButton').textContent(),`v${expectedVersion}`);
   assert.deepEqual(await desktop.evaluate(({app})=>[app.getName(),app.getPath('userData'),app.getPath('sessionData')]),['三级包',profile,profile]);
   await page.evaluate(()=>localStorage.setItem('tools-suite-pinned','["collector","command"]'));
   await page.reload();
@@ -421,7 +422,7 @@ try{
   // accessibility permissions or typing into an external application.
   await desktop.evaluate(({BrowserWindow,ipcMain})=>{
     const window=BrowserWindow.getAllWindows()[0];
-    let firstPick, schedulePick, pickCount=0, queued;
+    let manualPick, schedulePick, queued;
     function handle(channel,fn){
       const key='desktop:'+channel;
       ipcMain.removeHandler(key);
@@ -435,15 +436,16 @@ try{
       });
     }
     window.suiteFinishSend=(type,detail)=>send(type,false,detail);
-    handle('pick',options=>{
-      if(options?.scope==='schedule')return new Promise(resolve=>{schedulePick=resolve;});
-      if(++pickCount===1)return new Promise(resolve=>{firstPick=resolve;});
-      return {id:'suite-target',name:'测试终端',sessionName:'用于验证长窗口名称截断的测试会话'};
-    });
+    handle('pick',options=>new Promise((resolve,reject)=>{
+      if(options?.scope==='schedule')schedulePick=resolve;
+      else manualPick={resolve,reject};
+    }));
     handle('cancel-pick',()=>{
       if(schedulePick){schedulePick({cancelled:true});schedulePick=null;}
-      else firstPick({cancelled:true});
+      else manualPick.resolve({cancelled:true});
     });
+    window.suiteFinishManualPick=()=>manualPick.resolve({id:'suite-target',name:'测试终端',sessionName:'用于验证长窗口名称截断的测试会话'});
+    window.suiteFailManualPick=()=>manualPick.reject(new Error('目标页签已关闭'));
     window.suiteFinishSchedulePick=()=>{
       schedulePick({id:'suite-draft',name:'测试定时目标',sessionName:'用于验证长定时目标名称截断的测试会话'.repeat(8)});
       schedulePick=null;
@@ -473,9 +475,24 @@ try{
   await page.mouse.up();
   await target.and(page.locator('.picking')).waitFor({state:'detached'});
   assert.equal(await page.locator('#targetLabel').textContent(),'选择目标');
+  const reportRelease=scope=>desktop.evaluate(({BrowserWindow},value)=>{
+    BrowserWindow.getAllWindows()[0].webContents.send('desktop:pick-released',value);
+  },scope);
   await dragTarget();
   await page.mouse.up();
-  await target.getByText('测试终端 · 用于验证长窗口名称截断的测试会话').waitFor();
+  await reportRelease('manual');
+  await target.getByText('正在确认目标…').waitFor();
+  assert.ok(await target.evaluate(el=>el.classList.contains('unbound')));
+  assert.equal(await page.locator('#sendUnavailable').textContent(),'请先完成目标绑定');
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteFinishManualPick());
+  const boundLabel=target.getByText('测试终端 · 用于验证长窗口名称截断的测试会话');
+  await boundLabel.waitFor();
+  await dragTarget();
+  await page.mouse.up();
+  await reportRelease('manual');
+  await target.getByText('正在确认目标…').waitFor();
+  await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteFailManualPick());
+  await boundLabel.waitFor();
   const queue=()=>desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteQueued);
   const finishSend=(type,detail)=>desktop.evaluate(({BrowserWindow},[event,result])=>
     BrowserWindow.getAllWindows()[0].suiteFinishSend(event,result),[type,detail]);
@@ -628,6 +645,9 @@ try{
   await dragTarget(scheduleTarget);
   await scheduleTarget.and(page.locator('.picking')).waitFor();
   await page.mouse.up();
+  await reportRelease('schedule');
+  await scheduleTarget.getByText('正在确认目标…').waitFor();
+  assert.ok(await scheduleTarget.evaluate(el=>el.classList.contains('unbound')));
   await desktop.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].suiteFinishSchedulePick());
   await scheduleTarget.locator('.target-name').filter({hasText:'测试定时目标'}).waitFor();
   await screenshot('schedules-bound-560x680-dark');

@@ -33,6 +33,7 @@ test('Windows desktop: bind a control without TextPattern, deliver Unicode/Enter
     const metrics=user.func('int __stdcall GetSystemMetrics(int index)');
     backend=require('../electron/native/windows.cjs').createBackend();
     cursor(ready.raw.x,ready.raw.y);const raw=await backend.pick();
+    assert.equal(raw.sessionKey,`PID ${child.pid} · 输入区 ${ready.raw.handle}`);
     assert.equal(raw.strategy,'所选区域聚焦输入','fixture must exercise the no-TextPattern path');
     assert.equal(cursor(ready.edit.x,ready.edit.y),1);
     const context=await backend.prepare(raw.id);
@@ -51,6 +52,7 @@ test('Windows desktop: bind a control without TextPattern, deliver Unicode/Enter
     await delay(100);await assert.rejects(backend.character(raw.id,'X'),/焦点/);await assert.rejects(backend.enter(raw.id),/焦点/);
     backend.finish(raw.id,context);
     cursor(ready.edit.x,ready.edit.y);const edit=await backend.pick();assert.equal(edit.strategy,'后台文本输入');
+    assert.equal(edit.sessionKey,`PID ${child.pid} · 输入区 ${ready.edit.handle}`);
     const before=await backend.prepare(edit.id);await backend.character(edit.id,'B');backend.finish(edit.id,before);
     for(let i=0;i<40;i++){try{if((await fs.readFile(editOutput,'utf8'))==='B')break;}catch{}await delay(25);}
     assert.equal(await fs.readFile(editOutput,'utf8'),'B');

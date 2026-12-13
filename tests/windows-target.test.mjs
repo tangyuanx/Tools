@@ -62,7 +62,7 @@ test('terminal without UIA text patterns binds the selected HWND and client posi
   assert.deepEqual(state.mouse.map(({flags,point})=>[flags,point.x,point.y]),[[0xc001,-500,260],[2,-500,260],[4,-500,260],[0xc001,1919,-200]]);
   await backend.character(t.id,'中');await backend.character(t.id,'😀');await backend.enter(t.id);
   assert.deepEqual(state.keyboard,[{vk:0,scan:0x4e2d,flags:4},{vk:0,scan:0xd83d,flags:4},{vk:0,scan:0xde00,flags:4},{vk:0,scan:0x1c,flags:8}]);
-  backend.finish(t.id,context);assert.equal(state.foreground,99);
+  backend.finish(t.id,context);assert.equal(state.foreground,1);
 });
 test('UIA provider failure uses native fallback, explicit non-input/readonly rejection is preserved',async()=>{
   const fallback=setup({pickError:new Error('provider unavailable')});assert.equal((await fallback.backend.pick()).strategy,'所选区域聚焦输入');
@@ -231,6 +231,31 @@ function enqueue(backend,targetId,options={},timers={}){
   return {queue,done};
 }
 
+test('a queued Enter can be consumed by the bound foreground terminal after delivery completes',async()=>{
+  const {backend,state}=terminalFixture();
+  const target=await backend.pick();
+  let consumeEnter;
+  state.onKeyboard=key=>{
+    // SendInput accepts the pair before the terminal processes it.
+    if(key.flags===8)consumeEnter=()=>state.foreground;
+  };
+  const result=await enqueue(backend,target.id).done;
+  assert.equal(result.delivery.enterStatus,'windows-input');
+  assert.equal(consumeEnter(),1,'the original sender regained focus before Enter was consumed');
+  assert.deepEqual(state.keys,[65,13]);
+});
+
+test('text-only sends still return focus, including a new send after an automatic Enter',async()=>{
+  const {backend,state}=terminalFixture();
+  const target=await backend.pick();
+  await enqueue(backend,target.id).done;
+  state.foreground=99;
+  const result=await enqueue(backend,target.id,{enter:false}).done;
+  assert.equal(result.delivery.enterStatus,'disabled');
+  assert.equal(state.foreground,99);
+  assert.deepEqual(state.keys,[65,13,65]);
+});
+
 test('foreground last character and Enter share a queue step, with independent timed verifications',async()=>{
   let now=0,step=0;
   const records=[],pending=[],submitted=[],waits=[];
@@ -344,5 +369,5 @@ test('MobaXterm, PuTTY and Edit keep the separate WM_CHAR Enter step in the brok
 test('diagnostic sink failures do not change foreground delivery',async()=>{
   const {backend,state}=terminalFixture({record(){throw new Error('log unavailable');}});
   const target=await backend.pick();const result=await enqueue(backend,target.id).done;
-  assert.equal(result.type,'completed');assert.deepEqual(state.keys,[65,13]);assert.deepEqual(state.activations,[1,99]);
+  assert.equal(result.type,'completed');assert.deepEqual(state.keys,[65,13]);assert.deepEqual(state.activations,[1]);
 });

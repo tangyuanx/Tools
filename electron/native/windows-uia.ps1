@@ -84,7 +84,10 @@ function Checked-Element($targetId) {
     }
     return $target.element
 }
-[Console]::WriteLine('{"type":"ready"}')
+# Initialize UIA and the JSON serializer before the first drop, without
+# inspecting an application window, its selected tab, or the pointer.
+try { $null = [System.Windows.Automation.AutomationElement]::RootElement } catch { }
+[Console]::WriteLine((@{ type = 'ready' } | ConvertTo-Json -Compress))
 while ($null -ne ($line = [Console]::ReadLine())) {
     $request = $null
     try {

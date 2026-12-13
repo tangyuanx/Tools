@@ -140,6 +140,9 @@ app.whenReady().then(async()=>{
   await startUpdates(new Updates({...updateOptions,updater,packaged:app.isPackaged}));
   const deliveryLog=process.platform==='win32'?require('./native/windows-delivery-log.cjs').createDeliveryLog(store):null;
   backend=createBackend({record:deliveryLog?.record});broker=new DeliveryBroker(backend);queue=new SendQueue(broker.channel());
+  // Start the Windows UIA service while the window loads. A failed warmup
+  // leaves the normal on-demand launch available when a target is picked.
+  if(!backgroundSuite)void backend.warmupPicker?.().catch(()=>{});
   schedules=new ScheduleManager({backend,broker,file:scheduleFile});await schedules.load();
   queue.on('state',state=>{emit('desktop:queue',state);emitToolActivity();});
   schedules.on('state',state=>{emit('desktop:schedules',state);emitToolActivity();});
@@ -248,6 +251,7 @@ app.whenReady().then(async()=>{
           if(backend.escapeDown()||Date.now()-started>60000){cancelPick();return;}
           if(backend.mouseDown())return;
           clearInterval(current.timer);picker=null;
+          emit('desktop:pick-released',scope);
           current.resolve((async()=>{
             const target=await backend.pick();
             backend.retain(target.id);
@@ -261,7 +265,7 @@ app.whenReady().then(async()=>{
             return target;
           })());
         }catch(error){clearInterval(current.timer);if(picker===current)picker=null;current.reject(error);}
-      },30)};
+      },12)};
     });
   });
   handle('desktop:cancel-pick',()=>{if(picker?.kind!=='log')cancelPick();});

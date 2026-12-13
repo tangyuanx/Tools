@@ -304,6 +304,9 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       if(char){for(let i=0;i<char.length;i++)keyPair(char.charCodeAt(i),4,delivery);}
       else{
         if(!scan){if(delivery)delivery.reason='layout';throw new Error('无法识别目标键盘的回车键，已停止投递');}
+        // SendInput can return before the terminal consumes Enter. Keep
+        // finish() from moving focus away while that key is still pending.
+        if(t.foregroundContext)t.foregroundContext.previous=null;
         keyPair(scan,8,delivery);
       }
     }
@@ -319,6 +322,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       record({...delivery,outcome});
     },
     deliveryInfo(id,delivery){const t=validateDelivery(id,delivery);return {key:`${t.pid}:${t.created}:${pointer(t.element)}:${t.className}`,background:t.background};},
+    async warmupPicker(){await worker.launch().promise;},
     hasTarget:id=>targets.has(id),setExcludedPids:pids=>{excluded=new Set([process.pid,...pids]);},permission:()=>true,mouseDown:()=>(api.key(1)&0x8000)!==0,escapeDown:()=>(api.key(27)&0x8000)!==0,pick,pointerHit,
     async prepare(id,delivery){
       const t=validateDelivery(id,delivery);if(t.background)return {background:true};const previous=api.foreground(),epoch=t.epoch;
@@ -345,7 +349,8 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
         }
         if(t.epoch!==epoch||!same(api.foreground(),t.window))throw new Error('无法聚焦指定输入区，未发送任何内容');
         validateDelivery(id,delivery);
-        return {previous,inlineEnter:true};
+        t.foregroundContext={previous,inlineEnter:true};
+        return t.foregroundContext;
       }catch(error){
         if(delivery?.reason==='none')delivery.reason='prepare';
         if(api.valid(previous)&&pointer(api.foreground())===pointer(t.window))api.activate(previous);
@@ -353,7 +358,11 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       }
     },
     character(id,char,delivery,last){return send(id,char,delivery,last);},enter(id,delivery){return send(id,null,delivery);},
-    finish(id,context,{failed=false}={}){const t=targets.get(id);if(t){t.epoch++;t.inputFocus=null;}if(!failed&&t&&context?.previous&&api.valid(context.previous)&&pointer(api.foreground())===pointer(t.window))api.activate(context.previous);},dispose(){worker.dispose();targets.clear();},
+    finish(id,context,{failed=false}={}){
+      const t=targets.get(id);
+      if(t){t.epoch++;t.inputFocus=null;t.foregroundContext=null;}
+      if(!failed&&t&&context?.previous&&api.valid(context.previous)&&same(api.foreground(),t.window))api.activate(context.previous);
+    },dispose(){worker.dispose();targets.clear();},
   };
 }
 module.exports={createBackend};

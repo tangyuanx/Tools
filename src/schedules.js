@@ -1,4 +1,4 @@
-import {bindTargetDrag} from './target-drag.js';
+import {bindTargetDrag,pickHint} from './target-drag.js';
 import {linesOf,scenesOf,validCommand} from './core.js';
 const $=id=>document.getElementById(id);
 const statuses={unbound:'待绑定',paused:'已暂停',scheduled:'已启用',waiting:'排队中',running:'发送中',completed:'已完成',failed:'失败',missed:'已错过'};
@@ -149,7 +149,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
   function error(message=''){$('scheduleError').textContent=message;$('scheduleError').hidden=!message;}
   function renderTarget(){
     const button=$('scheduleTarget');
-    const name=picking?'松开绑定 · Esc 取消':target?targetLabel(target):'按住拖到目标输入区';
+    const name=picking?pickHint[picking]:target?targetLabel(target):'按住拖到目标输入区';
     $('scheduleTargetLabel').textContent=name;
     button.classList.toggle('unbound',!target);
     button.classList.toggle('picking',picking);
@@ -356,7 +356,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     busy=true;render();error();try{jobs=await desktop.scheduleAction(job.id,action);if(action==='delete'&&id===job.id){busy=false;await edit();}}catch(e){error(e.message);}finally{busy=false;render();}
   }
   async function pick(){
-    if(picking||busy||!canPick())return;picking=true;error();renderTarget();render();
+    if(picking||busy||!canPick())return;picking='dragging';error();renderTarget();render();
     const scheduleId=id||undefined;
     try{
       const result=await desktop.pickTarget({scope:'schedule',scheduleId});
@@ -367,6 +367,9 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     }catch(e){error(e.message);}finally{picking=false;renderTarget();render();}
   }
   function cancelPick(){if(!picking)return;void desktop.cancelPick().catch(e=>error(e.message));}
+  desktop.onPickReleased?.(scope=>{
+    if(scope==='schedule'&&picking==='dragging'){picking='confirming';renderTarget();}
+  });
   const drag=bindTargetDrag($('scheduleTarget'),{canStart:()=>!busy&&!picking&&canPick(),onDrag:pick,onCancel:cancelPick,onClick:()=>error('按住目标按钮，拖到目标输入区后释放。')});
   dialog.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.isComposing)return;

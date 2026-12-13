@@ -18,6 +18,7 @@ test('Windows UIA restores the bound tab on a shared control and rejects a same-
  try{
   const ready=await waitFor(m=>m.ready),koffi=require('koffi'),user=koffi.load('user32.dll'),cursor=user.func('int __stdcall SetCursorPos(int x, int y)');
   cursor(ready.x,ready.y);backend=require('../electron/native/windows.cjs').createBackend();const target=await backend.pick();
+  assert.ok(target.sessionKey.startsWith(`PID ${child.pid} · 输入区 `));
   assert.equal(target.sessionName,'Session One');assert.equal(target.strategy,'固定页签聚焦输入');
   await change('second');let context=await backend.prepare(target.id);await backend.character(target.id,'A');await backend.character(target.id,'中');backend.finish(target.id,context);
   let received;

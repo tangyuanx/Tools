@@ -1,3 +1,5 @@
+export const pickHint={dragging:'松开绑定 · Esc 取消',confirming:'正在确认目标…'};
+
 // A drag starts with movement, never with a long-press timer. Native picking
 // tracks the release globally after the pointer leaves the application.
 export function bindTargetDrag(button,{canStart,onDrag,onClick,onCancel},distance=4){

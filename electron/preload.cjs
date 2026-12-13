@@ -5,6 +5,7 @@ function listen(channel,callback){const handler=(_event,data)=>callback(data);ip
 contextBridge.exposeInMainWorld('desktop',{
   config:()=>call('config'),openFiles:()=>call('open'),saveFile:(id,text,options)=>call('save',id,text,options),closeFile:id=>call('close-file',id),
   togglePin:()=>call('pin'),openAccessibility:()=>call('accessibility'),pickTarget:options=>call('pick',options),cancelPick:()=>call('cancel-pick'),
+  onPickReleased:callback=>listen('pick-released',callback),
   minimize:()=>call('window-minimize'),toggleMaximize:()=>call('window-maximize'),closeWindow:()=>call('window-close'),
   copyText:text=>call('copy-text',text),
   start:options=>call('start',options),pause:()=>call('pause'),resume:()=>call('resume'),stop:()=>call('stop'),closeResponse:(value,activeId)=>call('close-response',value,activeId),closePrepare:()=>call('close-prepare'),
