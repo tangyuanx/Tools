@@ -166,13 +166,16 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     if(/^MobaXterm(?:_|$)/i.test(hostInfo.name))element=mobaTerminal(element,window,point)||element;
     const {pid,thread}=pidOf(element);if(!pid||excluded.has(pid))throw new Error('不能将工具自身绑定为目标');
     const className=text(element,api.className),processInfo=hostId.pid===pid?hostInfo:identity(pid),id=randomUUID();
+    const terminalWebView=/^terminal$/i.test(hostInfo.name)&&text(window,api.className)==='Tauri Window';
+    if(terminalWebView&&className!=='Chrome_RenderWidgetHostHWND')throw new Error('请拖到 Terminal 的终端正文区域');
     const terminal=nativeTerminal(className,processInfo.name),background=nativeEdit(className)||terminal;
     const consoleWindow=same(element,window)&&/^ConsoleWindowClass$/i.test(className);
     if(/^(Button|Static|ScrollBar|SysListView32|SysTreeView32|SysTabControl32|ToolbarWindow32)$/i.test(className))throw new Error('此区域不是文本输入区，请选择实际文本框或终端输入区');
     let automation=null;
     if(!background){
-      try{const result=await worker.call('pick',{x:point.x,y:point.y,processId:pid,hostProcessId:hostId.pid,window:pointer(window)});if(result?.targetId)automation=result;}
-      catch(error){if(error.code==='UIA_REJECTED')throw error; /* UIA is optional for self-drawn controls. */}
+      try{const result=await worker.call('pick',{x:point.x,y:point.y,processId:pid,hostProcessId:hostId.pid,window:pointer(window),terminalWebView});if(result?.targetId)automation=result;}
+      catch(error){if(terminalWebView||error.code==='UIA_REJECTED')throw error; /* UIA is optional for self-drawn controls. */}
+      if(terminalWebView&&!automation?.sessionBound)throw new Error('无法确认 Terminal 的输入区和页签，请重新绑定');
     }
     if(!background&&/^(?:WindowsTerminal|Xshell\w*|SecureCRT|MobaXterm(?:_.*)?)$/i.test(hostInfo.name)&&!automation?.sessionBound)throw new Error('此终端未提供可区分的会话身份，请将会话拆为独立窗口后重新绑定');
     const local={...point};if(!api.toClient(element,local))throw new Error('无法定位所选输入区');
@@ -181,7 +184,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     if(terminal){const r={};if(!api.clientRect(element,r)||r.right<=r.left||r.bottom<=r.top)throw new Error('目标会话输入区已不可用');if(!contains(r,local)){local.x=Math.floor((r.left+r.right)/2);local.y=Math.floor((r.top+r.bottom)/2);}}
     const kind=terminal?(/^MobaXterm(?:_|$)/i.test(hostInfo.name)||/^CMoTTY$/i.test(className)?'moba':'putty')
       :background?'edit':consoleWindow?'classic-console':/^WindowsTerminal$/i.test(hostInfo.name)?'windows-terminal':automation?'uia':'foreground';
-    const t={id,element,window,pid,thread,className,created:processInfo.created,host:{...hostId,created:hostInfo.created,className:text(window,api.className)},terminal,consoleWindow,background,automation,kind,point:local,epoch:0,inputFocus:null};
+    const t={id,element,window,pid,thread,className,created:processInfo.created,host:{...hostId,created:hostInfo.created,className:text(window,api.className)},terminal,terminalWebView,consoleWindow,background,automation,kind,point:local,epoch:0,inputFocus:null};
     if(!background&&!automation)clientPoint(t);
     targets.set(id,t);
     try{validate(id);if(automation)await worker.call('commit',{targetId:automation.targetId});}catch(error){drop(id);throw error;}
@@ -340,7 +343,14 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
         validateDelivery(id,delivery);
         await activate(t,epoch);validateDelivery(id,delivery);
         if(t.automation){
-          await worker.call('focus',{targetId:t.automation.targetId});await sleep(70);
+          const args={targetId:t.automation.targetId};
+          if(t.terminalWebView){
+            const point=clientPoint(t);
+            if(!same(api.fromPoint(point),t.element)||!same(api.foreground(),t.window))throw new Error('所选输入区已被遮挡或改变，请重新绑定');
+            if(modifiers()||(api.key(1)&0x8000)!==0)throw new Error('请先松开鼠标和修饰键，再重新发送');
+            Object.assign(args,point);
+          }
+          await worker.call('focus',args);await sleep(70);
           await verifyAutomation(t,delivery);
         }
         if(!t.automation||t.automation.requiresNativeFocus){

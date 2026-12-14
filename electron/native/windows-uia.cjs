@@ -1,5 +1,5 @@
 'use strict';
-const {spawn}=require('node:child_process');const fs=require('node:fs');const path=require('node:path');const readline=require('node:readline');
+const {spawn}=require('node:child_process');const path=require('node:path');const readline=require('node:readline');
 // Startup includes PowerShell and assembly loading; only ready workers receive requests.
 class AutomationWorker {
   constructor({spawnProcess=spawn,startupTimeout=20000,requestTimeout=5000}={}){
@@ -8,7 +8,9 @@ class AutomationWorker {
   }
   launch(){
     if(this.session)return this.session;
-    const source=fs.readFileSync(path.join(__dirname,'windows-uia.ps1'),'utf8');
+    // Read the UTF-8 worker in the child so its size is independent of the Windows command-line limit.
+    const script=path.join(__dirname,'windows-uia.ps1').replaceAll("'","''");
+    const source=`& ([scriptblock]::Create([IO.File]::ReadAllText('${script}')))`;
     const executable=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
     const child=this.spawnProcess(executable,['-NoLogo','-NoProfile','-NonInteractive','-MTA','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],{windowsHide:true,stdio:['pipe','pipe','pipe']});
     const session={child};

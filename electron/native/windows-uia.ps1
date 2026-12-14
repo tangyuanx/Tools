@@ -82,6 +82,15 @@ function Checked-Element($targetId) {
     if ($current.ProcessId -ne $target.processId -or -not $current.IsEnabled -or $current.IsOffscreen -or (Runtime-Key $target.element) -ne $target.runtime) {
         throw '目标输入区已关闭或不可输入，请重新绑定'
     }
+    if ($null -ne $target.screen) {
+        $screen = $target.screen.Current
+        $value = $target.element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if ($screen.IsOffscreen -or -not $screen.IsEnabled -or $screen.ClassName -ne 'xterm-screen' -or
+            (Runtime-Key $target.screen) -ne $target.screenRuntime -or -not (In-Root $target.element $target.screenRuntime) -or
+            $current.ClassName -ne 'xterm-helper-textarea' -or -not $current.IsKeyboardFocusable -or $value.Current.IsReadOnly) {
+            throw '绑定的终端输入区已失效，请重新绑定'
+        }
+    }
     return $target.element
 }
 # Initialize UIA and the JSON serializer before the first drop, without
@@ -98,13 +107,31 @@ while ($null -ne ($line = [Console]::ReadLine())) {
             'pick' {
                 $position = [System.Windows.Point]::new([double]$request.x, [double]$request.y)
                 $element = [System.Windows.Automation.AutomationElement]::FromPoint($position)
+                $root = $null
+                if ($request.window) { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$request.window)) }
+                $tabs = @(Session-Tabs $root)
+                # A cold WebView2 may expose just the containing pane on its first hit.
+                if ($request.terminalWebView) { $element = [System.Windows.Automation.AutomationElement]::FromPoint($position) }
                 $found = $null
+                $screen = $null
                 for ($depth = 0; $null -ne $element -and $depth -lt 24; $depth++) {
                     $current = $element.Current
                     if ($current.ProcessId -ne [int]$request.processId) { break }
                     if ($depth -eq 0 -and $current.ControlType.ProgrammaticName -match '\.(Button|CheckBox|RadioButton|MenuItem|ScrollBar|Slider|TabItem|Hyperlink)$') {
                         $errorCode = 'UIA_REJECTED'
                         throw '此区域不是文本输入区，请选择实际文本框或终端输入区'
+                    }
+                    if ($request.terminalWebView) {
+                        # The WebView document accepts UIA focus but does not forward keys to xterm.
+                        if ($current.ClassName -eq 'xterm-screen') {
+                            $screen = $element
+                            $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'xterm-helper-textarea')
+                            $inputs = $screen.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+                            if ($inputs.Count -eq 1 -and $inputs[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and $inputs[0].Current.IsKeyboardFocusable) { $found = $inputs[0] }
+                            break
+                        }
+                        $element = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($element)
+                        continue
                     }
                     $textPattern = $null
                     $hasText = $element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$textPattern)
@@ -118,21 +145,29 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                     }
                     $element = [System.Windows.Automation.TreeWalker]::RawViewWalker.GetParent($element)
                 }
-                $root = $null
-                if ($request.window) { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new([long]$request.window)) }
-                $tabs = @(Session-Tabs $root)
+                if ($request.terminalWebView -and ($null -eq $found -or $tabs.Count -ne 1 -or -not (In-Root $screen (Runtime-Key $root)))) {
+                    $errorCode = 'UIA_REJECTED'
+                    throw '请拖到可确认页签的 Terminal 终端正文区域'
+                }
                 if ($null -eq $found -and $tabs.Count -eq 0) { $result = @{ supported = $false }; break }
                 $targetId = [guid]::NewGuid().ToString()
                 $runtime = if ($null -ne $found) { Runtime-Key $found } else { '' }
                 $rootRuntime = if ($null -ne $root) { Runtime-Key $root } else { '' }
                 $lifetime = $null
                 if ($tabs.Count -gt 0) { $lifetime = [CmdSessionLifetime]::new($root, [System.Windows.Automation.AutomationElement[]]@($tabs | ForEach-Object { $_.element })) }
-                $targets[$targetId] = @{ element = $found; processId = [int]$request.processId; runtime = $runtime; root = $root; rootRuntime = $rootRuntime; hostProcessId = [int]$request.hostProcessId; tabs = $tabs; lifetime = $lifetime }
+                $screenRuntime = if ($null -ne $screen) { Runtime-Key $screen }
+                $targets[$targetId] = @{ element = $found; processId = [int]$request.processId; runtime = $runtime; root = $root; rootRuntime = $rootRuntime; hostProcessId = [int]$request.hostProcessId; tabs = $tabs; lifetime = $lifetime; screen = $screen; screenRuntime = $screenRuntime }
                 $detail = if ($null -ne $found) { $found.Current.LocalizedControlType } else { '会话输入区' }
                 $result = @{ targetId = $targetId; detail = $detail; sessionBound = ($tabs.Count -gt 0); sessionName = (($tabs | ForEach-Object { $_.name }) -join ' / '); requiresNativeFocus = ($null -eq $found) }
             }
             'focus' {
-                $target = Checked-Session $request.targetId $true
+                $screen = $targets[$request.targetId].screen
+                $target = Checked-Session $request.targetId ($null -eq $screen)
+                if ($null -ne $screen) {
+                    if ($null -eq $request.x -or $null -eq $request.y) { throw '无法定位所选终端输入区，请重新绑定' }
+                    $hit = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($request.x, $request.y))
+                    if (-not (In-Root $hit $target.screenRuntime)) { throw '所选位置已不属于绑定的终端输入区，请重新绑定' }
+                }
                 if ($null -ne $target.element) { $element = Checked-Element $request.targetId; $element.SetFocus() }
                 $result = $true
             }

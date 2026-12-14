@@ -7,7 +7,7 @@ const {createBackend}=require('../electron/native/windows.cjs');
 const {SendQueue}=require('../electron/queue.cjs');
 const {DeliveryBroker}=require('../electron/delivery.cjs');
 
-function setup({className='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{},record,clock}={}){
+function setup({className='CustomTerminal',hostClass='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{},record,clock}={}){
   const state={foreground:99,cursor:{x:-500,y:260},origin:{x:-540,y:200},focus:10,alive:true,enabled:true,readonly:false,covered:false,clicks:0,warps:0,mouse:[],keys:[],keyboard:[],shortInput:false,calls:[],verify:null,onFocus:null,activate:true,failClick:false,partialClick:null,messages:[],postSuccess:true,visible:true,parent:1,hostPid,hostReplaced:false,element:10,elementTitle:'会话一',hostTitle:'终端窗口'};
   Object.assign(state,{held:new Set(),layout:1,enterScan:0x1c,activations:[]});
   const metrics={76:-1920,77:-200,78:3840,79:1280};
@@ -15,7 +15,7 @@ function setup({className='CustomTerminal',automation=null,pickError=null,proces
     GetCursorPos:p=>{Object.assign(p,state.cursor);return 1;},SetCursorPos:(x,y)=>{state.warps++;state.cursor={x,y};return 1;},
     WindowFromPoint:()=>state.covered?88:state.element,GetAncestor:()=>state.parent,GetWindowThreadProcessId:(hwnd,pid)=>{pid[0]=hwnd===99?999:hwnd===1?state.hostPid:123;return hwnd===1&&hostPid!==123?8:7;},
     IsWindow:h=>h&&state.alive?1:0,IsWindowEnabled:()=>+state.enabled,IsWindowVisible:()=>+state.visible,
-    GetClassNameW:(h,b)=>{const text=h===state.element||h===10||h===20?className:'CustomTerminal';b.write(text,'utf16le');return text.length;},
+    GetClassNameW:(h,b)=>{const text=h===state.element||h===10||h===20?className:hostClass;b.write(text,'utf16le');return text.length;},
     GetWindowTextW:(h,b)=>{const value=h===1?state.hostTitle:state.elementTitle;b.write(value,'utf16le');return value.length;},GetWindowLongPtrW:()=>state.readonly?0x800:0,
     GetParent:()=>1,GetWindowRect:(_h,r)=>{Object.assign(r,{left:100,top:200,right:500,bottom:500});return 1;},ChildWindowFromPointEx:h=>h,EnumChildWindows:()=>1,
     GetGUIThreadInfo:(_thread,info)=>{info.focus=state.focus;return 1;},
@@ -50,7 +50,7 @@ function setup({className='CustomTerminal',automation=null,pickError=null,proces
   const koffi={struct:()=>({}),proto:()=>({}),pointer:p=>p,register:fn=>fn,unregister:()=>{},sizeof:()=>72,address:p=>p,load:()=>({func:signature=>{
     const name=signature.match(/__stdcall (\w+)\(/)[1];assert.ok(functions[name],name);return functions[name];
   }})};
-  const worker={async call(method){state.calls.push(method);if(method==='pick'){if(pickError)throw pickError;return automation||{supported:false};}if(method==='focus'&&state.onFocus)return state.onFocus();if(method==='verify'&&state.verify)return state.verify();return true;},dispose(){}};
+  const worker={async call(method,args){state.calls.push(method);if(method==='pick'){if(pickError)throw pickError;return automation||{supported:false};}if(method==='focus'&&state.onFocus)return state.onFocus(args);if(method==='verify'&&state.verify)return state.verify();return true;},dispose(){}};
   const backend=createBackend({koffi,worker,sleep,sessionAddress,record,clock});
   return {state,backend};
 }
@@ -67,6 +67,22 @@ test('terminal without UIA text patterns binds the selected HWND and client posi
 test('UIA provider failure uses native fallback, explicit non-input/readonly rejection is preserved',async()=>{
   const fallback=setup({pickError:new Error('provider unavailable')});assert.equal((await fallback.backend.pick()).strategy,'所选区域聚焦输入');
   const rejected=setup({pickError:Object.assign(new Error('此输入区为只读'),{code:'UIA_REJECTED'})});await assert.rejects(rejected.backend.pick(),/只读/);
+});
+test('Terminal WebView requires its bound tab and rechecks the original point before focusing without a click',async()=>{
+  const client={hostName:'terminal',hostClass:'Tauri Window',className:'Chrome_RenderWidgetHostHWND',processName:'msedgewebview2',hostPid:456};
+  await assert.rejects(setup({...client,className:'WRY_WEBVIEW'}).backend.pick(),/终端正文区域/);
+  for(const unavailable of [{},{automation:{targetId:'document',sessionBound:false}},{pickError:new Error('provider unavailable')}]){
+    const {backend}=setup({...client,...unavailable});await assert.rejects(backend.pick(),/无法确认|unavailable/);
+  }
+  const {backend,state}=setup({...client,automation:{targetId:'textarea',sessionBound:true,requiresNativeFocus:false}});
+  const target=await backend.pick();
+  state.onFocus=args=>assert.deepEqual(args,{targetId:'textarea',x:-500,y:260});
+  state.covered=true;await assert.rejects(backend.prepare(target.id),/遮挡/);
+  assert.ok(!state.calls.includes('focus'));
+  state.covered=false;await backend.prepare(target.id);
+  state.verify=()=>{throw new Error('会话已切换');};
+  await assert.rejects(backend.character(target.id,'A'),/会话已切换/);
+  assert.equal(state.clicks,0);assert.deepEqual(state.keys,[]);
 });
 test('native standard Edit remains a background target and readonly binding is refused',async()=>{
   const {backend,state}=setup({className:'Edit'});const t=await backend.pick();assert.equal(t.strategy,'后台文本输入');
