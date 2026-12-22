@@ -4,6 +4,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const {FileStore}=require('./files.cjs');
+const {HexFileSession}=require('./hex-file.cjs');
 const {SendQueue}=require('./queue.cjs');
 const {DeliveryBroker}=require('./delivery.cjs');
 const {ScheduleManager}=require('./schedules.cjs');
@@ -43,8 +44,9 @@ function emit(channel,data){if(win&&!win.isDestroyed())win.webContents.send(chan
 function commandRunning(){return Boolean(queue.run&&!queue.run.paused)||schedules.snapshot().some(job=>job.status==='running');}
 function emitToolActivity(){emit('desktop:tool-activity',{command:commandRunning()});}
 function windowState(){return {maximized:win.isMaximized(),fullscreen:win.isFullScreen(),pinned:win.isAlwaysOnTop()};}
-function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
-  if(event.sender!==win?.webContents||event.senderFrame?.url!==page)throw new Error('无法识别请求来源');
+function handle(name,fn,mainFrameOnly=false){ipcMain.handle(name,async(event,...args)=>{
+  if(event.sender!==win?.webContents||event.senderFrame?.url!==page||
+    (mainFrameOnly&&event.senderFrame!==event.sender.mainFrame))throw new Error('无法识别请求来源');
   try{return {ok:true,value:await fn(...args)};}catch(error){return {ok:false,error:String(error.message||error)};}
 });}
 async function readSettings(file){
@@ -177,6 +179,13 @@ app.whenReady().then(async()=>{
   win.webContents.session.on('will-download',event=>event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   win.webContents.on('did-finish-load',()=>backend.setExcludedPids([win.webContents.getOSProcessId()]));
+  const hexFiles=new HexFileSession();
+  const releaseHex=work=>void work.catch(error=>console.warn('无法关闭二进制文件',error.code));
+  win.webContents.on('did-start-navigation',details=>{
+    if(details.isMainFrame&&!details.isSameDocument)releaseHex(hexFiles.clear());
+  });
+  win.webContents.on('render-process-gone',()=>releaseHex(hexFiles.clear()));
+  win.webContents.once('destroyed',()=>releaseHex(hexFiles.dispose()));
   if(!backgroundSuite)win.once('ready-to-show',()=>win.show());
   win.on('close',event=>{if(!approvedClose){event.preventDefault();requestClose().catch(error=>{
     if(backgroundSuite)console.error(error);else dialog.showErrorBox('无法退出',error.message);
@@ -222,6 +231,14 @@ app.whenReady().then(async()=>{
     const results=[];for(const file of selection.filePaths){try{results.push(await files.open(file));}catch(error){await dialog.showMessageBox(win,{type:'error',message:`无法打开 ${path.basename(file)}`,detail:error.message});}}
     return results;
   });
+  handle('desktop:hex-open',()=>hexFiles.open(async()=>{
+    const result=await dialog.showOpenDialog(win,{title:'打开二进制文件',properties:['openFile']});
+    return result.canceled?null:result.filePaths[0];
+  }),true);
+  handle('desktop:hex-drop',filename=>hexFiles.open(()=>filename),true);
+  handle('desktop:hex-read',(id,offset,length)=>hexFiles.read(id,offset,length),true);
+  handle('desktop:hex-search',(id,pattern,from,direction)=>hexFiles.search(id,pattern,from,direction),true);
+  handle('desktop:hex-cancel-search',id=>hexFiles.cancelSearch(id),true);
   handle('desktop:save',async(id,text,options={})=>{
     if(typeof id!=='string')throw new Error('文件标识无效');
     try{return await files.save(id,text);}catch(error){
@@ -414,6 +431,7 @@ app.whenReady().then(async()=>{
       if(installing)await updates.install();
       approvedClose=true;
       if(installing&&backgroundSuite){resetClose();return;}
+      await hexFiles.dispose().catch(error=>console.warn('无法关闭二进制文件',error.code));
       if(installing)app.quit();else win.close();
     }catch(error){
       resetClose();

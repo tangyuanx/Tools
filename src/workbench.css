@@ -385,4 +385,13 @@ button.copy-feedback { color: transparent !important; }
   #rxBitSummary { display: none; }
 }
 
+@media (max-width: 620px) {
+  .suite-titlebar { padding-left: 8px; }
+  .tool-capsules { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  #toolShortcuts { gap: 1px; }
+  .suite-tool-button { padding-inline: 3px; }
+  .suite-titlebar .caption-drag { min-width: 4px; }
+  .window-control { width: 28px; }
+}
+
 .command-primary[data-unavailable] { background: var(--fill-soft-hover); color: var(--ink-2); }

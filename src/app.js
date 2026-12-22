@@ -11,6 +11,7 @@ Object.assign(iconPaths, {
   timestampTool: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   radixTool: '<path d="M4 7h4v10H4zM13 7h2v10M18 7h2v10M11 12h10"/>',
   checksumTool: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.3 2.3 4.7-4.7"/>',
+  hexTool: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
 });
 
@@ -581,7 +582,7 @@ $('discardClose').addEventListener('click',()=>confirmFileClose(false));
 $('saveClose').addEventListener('click',()=>confirmFileClose(true));
 function showDialog(id){hideMenu();$(id).showModal();}
 document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>$(b.dataset.close).close()));
-const utilityHelpTitles={timestamp:'时间换算使用说明',radix:'进制与 ASCII 转换说明',checksum:'校验与编码使用说明'};
+const utilityHelpTitles={timestamp:'时间换算使用说明',radix:'进制与 ASCII 转换说明',checksum:'校验与编码使用说明',hex:'二进制查看使用说明'};
 $('helpButton').addEventListener('click',()=>{
   const tool=document.body.dataset.tool;
   if(!Object.hasOwn(utilityHelpTitles,tool)){

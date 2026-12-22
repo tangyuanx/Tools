@@ -78,7 +78,7 @@ try{
   const timestamp=page.getByRole('tab',{name:'时间换算'});
   const radix=page.getByRole('tab',{name:'进制转换'});
   const checksum=page.getByRole('tab',{name:'校验与编码'});
-  const utilityTabs=['timestampTab','radixTab','checksumTab'];
+  const utilityTabs=['timestampTab','radixTab','checksumTab','hexTab'];
   const editor=page.locator('#editor');
   const rail=page.locator('.tool-capsules');
   const catalog=page.getByRole('dialog',{name:'全部工具'});
@@ -131,7 +131,7 @@ try{
   assert.deepEqual(await order(),['collectorTab','commandTab',...utilityTabs]);
   await dragTab(command,collector);
   await dragTab(checksum,timestamp);
-  assert.deepEqual(await order(),['commandTab','collectorTab','checksumTab','timestampTab','radixTab']);
+  assert.deepEqual(await order(),['commandTab','collectorTab','checksumTab','timestampTab','radixTab','hexTab']);
   await dragTab(checksum,radix,{after:true});
   assert.deepEqual(await order(),['commandTab','collectorTab',...utilityTabs]);
   assert.equal(await command.getAttribute('aria-selected'),'true');
@@ -1543,7 +1543,7 @@ try{
   const selected=await editor.evaluate(el=>{el.setSelectionRange(1,12);return [el.selectionStart,el.selectionEnd];});
   await page.keyboard.press('Control+K');
   await search.waitFor();
-  assert.equal(await catalog.locator('.suite-catalog-item').count(),5);
+  assert.equal(await catalog.locator('.suite-catalog-item').count(),6);
   await search.fill('不存在的工具');
   await catalog.getByText('没有匹配的工具').waitFor();
   await search.fill('checksum');

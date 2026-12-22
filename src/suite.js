@@ -2,6 +2,7 @@ import {bindTargetDrag} from './target-drag.js';
 import {initTimestamp} from './tools/timestamp.js';
 import {initRadix} from './tools/radix.js';
 import {initChecksum} from './tools/checksum.js';
+import {initHex} from './tools/hex.js';
 
 const tools=[
   {id:'command',name:'命令定向',english:'Cmd Send',group:'设备调试',description:'向绑定终端单次、循环或定时发送命令',icon:'commandTool'},
@@ -9,6 +10,7 @@ const tools=[
   {id:'timestamp',name:'时间换算',english:'Timestamp',group:'常用效率',aliases:'实用工具',description:'Unix 时间戳与本地 / UTC 日期双向换算',icon:'timestampTool'},
   {id:'radix',name:'进制转换',english:'Radix & ASCII',group:'常用效率',aliases:'开发换算',description:'十进制 / 十六进制 / 二进制 / 八进制 / ASCII 互转与位翻转',icon:'radixTool'},
   {id:'checksum',name:'校验与编码',english:'Checksum & Codec',group:'常用效率',aliases:'开发换算',description:'SHA-256 / SHA-1 / Base64 / Hex 实时计算',icon:'checksumTool'},
+  {id:'hex',name:'二进制查看',english:'Hex Viewer',group:'设备调试',aliases:'十六进制 二进制文件',description:'只读查看本地文件，按偏移定位、查找字节与解读数据',icon:'hexTool'},
 ];
 const ORDER_KEY='tools-suite-pinned';
 const $=id=>document.getElementById(id);
@@ -81,6 +83,7 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
       $(id+'View').hidden=!selected;
     }
     timestamp.setActive(tool.id==='timestamp');
+    hex.setActive(tool.id==='hex');
     if(tool.id==='command')showCommand();
   }
 
@@ -149,8 +152,12 @@ export function initSuite({desktop,icon,toast,hideCommand,showCommand,showLogHel
   const collector=initCollector({desktop,icon,toast,copyText,showLogHelp,setRunning:value=>setRunning('collector',value)});
   const utilityActions={copy:copyText,toast};
   const timestamp=initTimestamp($('timestampView'),utilityActions);
-  initRadix($('radixView'),utilityActions);
+  const radix=initRadix($('radixView'),utilityActions);
   initChecksum($('checksumView'),utilityActions);
+  const hex=initHex($('hexView'),{desktop,...utilityActions,openRadix(bytes,littleEndian){
+    tabs.get('radix').click();
+    radix.importBytes(bytes,littleEndian);
+  }});
   setRunning('command',toolActivity?.command);
   desktop.onToolActivity?.(value=>setRunning('command',value.command));
 

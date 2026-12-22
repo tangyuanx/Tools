@@ -525,4 +525,22 @@ export function initRadix(view, { copy, toast }) {
   }
   showResult();
   render();
+
+  return { importBytes(bytes, littleEndian) {
+    const hex = fields.hex;
+    const selected = Array.from(bytes);
+    state.mode = exceedsWholeByteLimit(bytes) ? 'bytes' : 'num';
+    if (state.mode === 'num') {
+      state.signed = false;
+      state.bits = [8, 16, 32, 64].find(bits => bits >= bytes.length * 8);
+      if (littleEndian) selected.reverse();
+      hex.value = '0x' + packBytes(selected).toString(16);
+    } else {
+      hex.value = formatBytes(selected, false).hex;
+    }
+    state.calcBase = 16;
+    applyInput('hex', hex);
+    render();
+    hex.focus({ preventScroll: true });
+  } };
 }

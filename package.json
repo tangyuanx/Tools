@@ -1,6 +1,6 @@
 {
   "name": "tools-workbench",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "三级包 · 命令定向、日志采集与离线实用工具",
   "main": "electron/main.cjs",
   "private": true,

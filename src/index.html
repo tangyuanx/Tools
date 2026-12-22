@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'"><title>三级包</title>
-<link rel="icon" type="image/svg+xml" href="../assets/workbench.svg"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="suite.css"><link rel="stylesheet" href="workbench.css">
+<link rel="icon" type="image/svg+xml" href="../assets/workbench.svg"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="suite.css"><link rel="stylesheet" href="workbench.css"><link rel="stylesheet" href="hex.css">
 </head>
 <body data-tool="command">
 <div class="suite-shell">
@@ -321,6 +321,74 @@
         </div>
 
     </section>
+
+    <section class="app-window suite-tool-panel utility-view" id="hexView" role="tabpanel" aria-labelledby="hexTab" hidden>
+      <div class="hex-stage">
+        <div class="hex-left">
+          <div class="hex-toolbar">
+            <button type="button" class="btn" id="hexOpen"><span data-icon="folder"></span>打开文件…</button>
+            <div class="hex-file-pill" id="hexFile" hidden><strong id="hexName"></strong><span id="hexSize"></span></div>
+            <form class="hex-input-group" id="hexJump">
+              <label for="hexOffset">偏移</label>
+              <input id="hexOffset" placeholder="0x 或十进制" spellcheck="false" autocomplete="off" maxlength="24" disabled>
+              <button type="submit" title="跳转到偏移" aria-label="跳转到偏移" data-icon="arrowUpRight" disabled></button>
+            </form>
+            <form class="hex-input-group hex-find-group" id="hexFind">
+              <select id="hexFindMode" aria-label="查找模式" disabled><option value="hex">Hex</option><option value="ascii">ASCII</option></select>
+              <input id="hexQuery" aria-label="查找内容" placeholder="7F 45 4C 46" spellcheck="false" autocomplete="off" maxlength="12288" disabled>
+              <button type="button" id="hexPrevious" title="上一处（Shift+Enter）" aria-label="上一处" data-icon="up" disabled></button>
+              <button type="submit" id="hexNext" title="下一处（Enter）" aria-label="下一处" data-icon="down" disabled></button>
+            </form>
+            <div class="seg-pill hex-width" role="group" aria-label="每行字节数">
+              <button type="button" data-hex-width="8" aria-pressed="false">8B</button>
+              <button type="button" data-hex-width="16" aria-pressed="true">16B</button>
+              <button type="button" data-hex-width="32" aria-pressed="false">32B</button>
+            </div>
+          </div>
+
+          <div class="hex-display">
+            <div class="hex-scroll" id="hexScroll" tabindex="0" role="region" aria-label="二进制视口">
+              <div class="hex-head hex-line" id="hexHead" aria-hidden="true"><span>OFFSET</span><span class="hex-bytes" id="hexColumns"></span><span class="hex-ascii">ASCII</span></div>
+              <div class="hex-space" id="hexSpace"><div class="hex-rows" id="hexRows"></div></div>
+            </div>
+            <p class="hex-empty" id="hexEmpty" role="status">打开文件，或将文件拖到这里</p>
+          </div>
+
+          <footer class="hex-foot">
+            <div class="hex-foot-meta"><span>偏移 <strong id="hexCurrent">—</strong></span><span>选区 <strong id="hexSelection">—</strong></span></div>
+            <span id="hexFileBytes">—</span>
+            <span id="hexStatus" role="status"></span>
+          </footer>
+        </div>
+
+        <aside class="hex-right" aria-label="数据解析检视器">
+          <div class="hex-insp-bar">
+            <strong>数据检视</strong>
+            <div class="seg-pill" role="group" aria-label="字节序">
+              <button type="button" data-hex-order="le" aria-pressed="true">小端 LE</button>
+              <button type="button" data-hex-order="be" aria-pressed="false">大端 BE</button>
+            </div>
+          </div>
+          <div class="conv-out" id="hexValues">
+            <button type="button" class="conv-kv" data-hex-value="byte" disabled><span>Uint8 / Int8</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+            <button type="button" class="conv-kv" data-hex-value="uint16" disabled><span>Uint16</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+            <button type="button" class="conv-kv" data-hex-value="int16" disabled><span>Int16</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+            <button type="button" class="conv-kv" data-hex-value="uint32" disabled><span>Uint32</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+            <button type="button" class="conv-kv" data-hex-value="int32" disabled><span>Int32</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+            <button type="button" class="conv-kv" data-hex-value="uint64" disabled><span>Uint64</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+            <button type="button" class="conv-kv" data-hex-value="float32" disabled><span>Float32</span><code>—</code><span class="copy-slot" data-icon="copy"></span></button>
+          </div>
+          <div class="bit-section">
+            <div class="bit-head"><span>首字节位视图 <span id="hexFirstByte"></span></span><span class="mono" id="hexBitText">—</span></div>
+            <div class="bit-nibbles" id="hexBits"></div>
+          </div>
+          <div class="hex-actions">
+            <button type="button" class="btn" id="hexCopy" disabled><span data-icon="copy"></span>复制选区 Hex</button>
+            <button type="button" class="btn" id="hexRadix" disabled>送入进制转换</button>
+          </div>
+        </aside>
+      </div>
+    </section>
     </div>
   </main>
 </div>
@@ -357,6 +425,11 @@
 <template id="checksumHelp">
   <p><strong>校验与编码。</strong> 输入文本后，工具在本地按 UTF-8 字节计算 SHA-256、SHA-1、Base64 和十六进制。底栏显示字符数和字节数。</p>
   <p>点击「填入示例」可查看结果。点击任意输出行可复制对应值。</p>
+</template>
+<template id="hexHelp">
+  <p><strong>打开和定位。</strong> 选择文件，或将一个本地文件拖到视图内。输入以 <code>0x</code> 开头的十六进制或十进制偏移，按 <kbd>Enter</kbd> 跳转。文件以只读方式分块读取。</p>
+  <p><strong>查找和选区。</strong> 选择 Hex 或 ASCII。Hex 可输入 <code>7F 45 4C 46</code> 或 <code>7F454C46</code>，ASCII 按原字符区分大小写。<kbd>Enter</kbd> 查找下一处，<kbd>Shift</kbd> + <kbd>Enter</kbd> 查找上一处，<kbd>Esc</kbd> 停止查找。点击或拖动 Hex / ASCII 字节可选择连续范围，按住 <kbd>Shift</kbd> 点击或使用方向键可延伸选区。</p>
+  <p><strong>数据检视。</strong> 检视器从当前偏移开始按 LE 或 BE 解读，点击结果行复制。复制 Hex 和送入进制转换支持最多 64 KiB 的选区。进制转换将 1–8 字节按当前字节序作为无符号整值接收，更长的选区按文件顺序作为逐字节输入。</p>
 </template>
 <dialog id="logHelpDialog" class="dialog help-dialog" aria-labelledby="logHelpTitle">
   <div class="dialog-heading"><img class="help-brand" src="../assets/workbench.svg" alt=""><h2 id="logHelpTitle" tabindex="-1" autofocus>采集指定会话的日志</h2><button class="icon-button" data-close="logHelpDialog" aria-label="关闭说明" data-icon="close"></button></div>
