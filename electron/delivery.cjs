@@ -35,17 +35,44 @@ class DeliveryBroker {
       hasTarget:id=>backend.hasTarget(id),
       createDelivery:(...args)=>backend.createDelivery?.(...args),
       recordDelivery:(...args)=>backend.recordDelivery?.(...args),
-      async prepare(id,delivery){
+      async prepare(id,delivery,{expiresAt,onWaiting,now=Date.now}={}){
         if(current)throw new Error('此发送通道尚未结束');
         const info=backend.deliveryInfo(id,delivery),controller=new AbortController();
         let settle;const t={id,controller,closed:false,native:false,context:null,release:null,ready:new Promise(r=>settle=r),done:null};current=t;
+        const waiting=reason=>{onWaiting?.(reason);onWait?.();};
+        const options={signal:controller.signal,expiresAt,onWait:waiting};
         try{
-          t.release=await broker.acquire(['target:'+info.key,...(info.background?[]:['foreground'])],controller.signal,onWait);
-          if(t.closed)throw new Error('发送已取消');
-          onActive?.();t.native=true;t.context=await backend.prepare(id,delivery);
-          if(t.closed)throw new Error('发送已取消');
-          return {ticket:t,inlineEnter:t.context?.inlineEnter};
+          for(;;){
+            await backend.waitForTarget?.(id,delivery,options);
+            const expired=()=>new Error('已超过本次定时发送的等待期限，未投递');
+            const remaining=expiresAt===undefined?undefined:expiresAt-now();
+            if(remaining!==undefined&&remaining<=0)throw expired();
+            const expiry=remaining===undefined?null:new AbortController();
+            const timer=expiry?setTimeout(()=>expiry.abort(),remaining):null;
+            try{
+              const signal=expiry?AbortSignal.any([controller.signal,expiry.signal]):controller.signal;
+              t.release=await broker.acquire(['target:'+info.key,...(info.background?[]:['foreground'])],signal,()=>waiting('resource'));
+            }catch(error){if(expiry?.signal.aborted)throw expired();throw error;}
+            finally{if(timer!==null)clearTimeout(timer);}
+            if(t.closed)throw new Error('发送已取消');
+            if(expiresAt!==undefined&&now()>expiresAt)throw expired();
+            t.native=true;
+            try{t.context=await backend.prepare(id,delivery,options);}
+            catch(error){
+              if(error.code!=='FOCUS_WAIT'||t.closed)throw error;
+              t.native=false;t.release();t.release=null;waiting('focus');continue;
+            }
+            if(t.closed)throw new Error('发送已取消');
+            onWaiting?.(null);onActive?.();
+            return {ticket:t,inlineEnter:t.context?.inlineEnter,lineDelivery:t.context?.lineDelivery};
+          }
         }finally{settle();}
+      },
+      line(id,text,delivery,options){
+        const signal=current.controller.signal;
+        return track(()=>backend.line(id,text,delivery,{...options,signal,
+          onWait:()=>{options.onWaiting?.('terminal');onWait?.();},
+          onActive:()=>{options.onWaiting?.(null);onActive?.();}}));
       },
       character:(...args)=>track(()=>backend.character(...args)),enter:(...args)=>track(()=>backend.enter(...args)),
       finish(id,context,options){

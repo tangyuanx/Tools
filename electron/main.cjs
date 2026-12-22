@@ -8,6 +8,7 @@ const {SendQueue}=require('./queue.cjs');
 const {DeliveryBroker}=require('./delivery.cjs');
 const {ScheduleManager}=require('./schedules.cjs');
 const {createBackend}=require('./native/index.cjs');
+const {createTerminalClient}=require('./native/terminal-pipe.cjs');
 const {Updates,releasePage,launchWindowsInstaller}=require('./updates.cjs');
 const {restoreSession,saveSession}=require('./session.cjs');
 const {LogWorker,workerCommand}=require('./log-worker.cjs');
@@ -16,6 +17,7 @@ const legacyProfileName='工具工作台';
 const productName='三级包';
 const profile=app.commandLine.getSwitchValue('user-data-dir');
 const backgroundSuite=path.isAbsolute(profile)&&app.commandLine.hasSwitch('workbench-background-suite');
+const isolated=backgroundSuite||(path.isAbsolute(profile)&&app.commandLine.hasSwitch('workbench-isolated'));
 const store=path.isAbsolute(profile)?profile:path.join(app.getPath('appData'),legacyProfileName);
 app.setPath('userData',store);
 app.setPath('sessionData',store);
@@ -31,7 +33,11 @@ let win,backend,queue,broker,schedules,picker,manualTarget=null,draftTarget=null
 const files=new FileStore();
 const savedLogs=new Set();
 const page=pathToFileURL(path.join(__dirname,'../src/index.html')).href;
-function cancelPick(){pickEpoch++;if(!picker)return;clearInterval(picker.timer);picker.resolve({cancelled:true});picker=null;}
+let pickController=null;
+function cancelPick(){
+  pickEpoch++;pickController?.abort();pickController=null;
+  if(!picker)return;clearInterval(picker.timer);picker.resolve({cancelled:true});picker=null;
+}
 function releaseDraft(){if(draftTarget){backend.release(draftTarget.id);draftTarget=null;}}
 function emit(channel,data){if(win&&!win.isDestroyed())win.webContents.send(channel,data);}
 function commandRunning(){return Boolean(queue.run&&!queue.run.paused)||schedules.snapshot().some(job=>job.status==='running');}
@@ -41,7 +47,6 @@ function handle(name,fn){ipcMain.handle(name,async(event,...args)=>{
   if(event.sender!==win?.webContents||event.senderFrame?.url!==page)throw new Error('无法识别请求来源');
   try{return {ok:true,value:await fn(...args)};}catch(error){return {ok:false,error:String(error.message||error)};}
 });}
-function unlocked(){if(queue?.run)throw new Error('发送期间不能修改文件或目标');}
 async function readSettings(file){
   try{return JSON.parse(await fs.readFile(file,'utf8'))||{};}catch{return {};}
 }
@@ -89,7 +94,7 @@ app.whenReady().then(async()=>{
   const windowSettings=path.join(store,'window.json');
   sessionFile=path.join(store,'session.json');
   await fs.mkdir(store,{recursive:true});
-  if(process.platform==='win32'&&!backgroundSuite){
+  if(process.platform==='win32'&&!isolated){
     const legacy=path.join(app.getPath('appData'),'命令定向');
     for(const file of [sessionFile,scheduleFile]){
       try{await fs.copyFile(path.join(legacy,path.basename(file)),file,require('node:fs').constants.COPYFILE_EXCL);}
@@ -98,7 +103,7 @@ app.whenReady().then(async()=>{
   }
   restored=await restoreSession(sessionFile,files);
   const preferences=await readSettings(windowSettings);
-  const legacyWindow=process.platform==='win32'&&!backgroundSuite?await readSettings(path.join(process.env.APPDATA||app.getPath('appData'),'LogCollector','config.json')):{};
+  const legacyWindow=process.platform==='win32'&&!isolated?await readSettings(path.join(process.env.APPDATA||app.getPath('appData'),'LogCollector','config.json')):{};
   let windowWrite=Promise.resolve(),windowSaveTimer;
   function saveWindow(){
     clearTimeout(windowSaveTimer);
@@ -115,7 +120,7 @@ app.whenReady().then(async()=>{
     clearTimeout(windowSaveTimer);
     windowSaveTimer=setTimeout(()=>void saveWindow().catch(error=>console.warn('无法保存窗口位置',error.code)),250);
   }
-  const updater=!backgroundSuite&&process.platform==='win32'&&app.isPackaged?require('electron-updater').autoUpdater:null;
+  const updater=!isolated&&process.platform==='win32'&&app.isPackaged?require('electron-updater').autoUpdater:null;
   const updateOptions={
     version:app.getVersion(),preferencesFile:path.join(store,'update-preferences.json'),
     fetchRelease:async url=>{
@@ -139,7 +144,8 @@ app.whenReady().then(async()=>{
   }
   await startUpdates(new Updates({...updateOptions,updater,packaged:app.isPackaged}));
   const deliveryLog=process.platform==='win32'?require('./native/windows-delivery-log.cjs').createDeliveryLog(store):null;
-  backend=createBackend({record:deliveryLog?.record});broker=new DeliveryBroker(backend);queue=new SendQueue(broker.channel());
+  backend=createBackend({record:deliveryLog?.record,terminalClient:process.platform==='win32'?createTerminalClient():undefined,passiveForeground:true});
+  broker=new DeliveryBroker(backend);queue=new SendQueue(broker.channel());
   // Start the Windows UIA service while the window loads. A failed warmup
   // leaves the normal on-demand launch available when a target is picked.
   if(!backgroundSuite)void backend.warmupPicker?.().catch(()=>{});
@@ -147,7 +153,7 @@ app.whenReady().then(async()=>{
   queue.on('state',state=>{emit('desktop:queue',state);emitToolActivity();});
   schedules.on('state',state=>{emit('desktop:schedules',state);emitToolActivity();});
   schedules.on('groups',groups=>emit('desktop:schedule-groups',groups));
-  log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json'),isolated:backgroundSuite});
+  log=new LogWorker({command:process.platform==='win32'?workerCommand({packaged:app.isPackaged,resources:process.resourcesPath,root:path.join(__dirname,'..')}):null,config:path.join(store,'collector.json'),isolated});
   log.on('state',(state,rename)=>{
     if(rename){
       savedLogs.delete(rename.file);
@@ -212,12 +218,12 @@ app.whenReady().then(async()=>{
     }catch(error){updates.fail('install',error);}
   });
   handle('desktop:open',async()=>{
-    unlocked();const selection=await dialog.showOpenDialog(win,{title:'打开 TXT 文件',properties:['openFile','multiSelections'],filters:[{name:'UTF-8 文本',extensions:['txt']} ]});
+    const selection=await dialog.showOpenDialog(win,{title:'打开 TXT 文件',properties:['openFile','multiSelections'],filters:[{name:'UTF-8 文本',extensions:['txt']} ]});
     const results=[];for(const file of selection.filePaths){try{results.push(await files.open(file));}catch(error){await dialog.showMessageBox(win,{type:'error',message:`无法打开 ${path.basename(file)}`,detail:error.message});}}
     return results;
   });
   handle('desktop:save',async(id,text,options={})=>{
-    unlocked();if(typeof id!=='string')throw new Error('文件标识无效');
+    if(typeof id!=='string')throw new Error('文件标识无效');
     try{return await files.save(id,text);}catch(error){
       if(error.code!=='FILE_CHANGED')throw error;
       if(options?.automatic||backgroundSuite)throw error;
@@ -225,7 +231,7 @@ app.whenReady().then(async()=>{
       if(choice.response!==1)return {cancelled:true};return files.save(id,text,{overwrite:true});
     }
   });
-  handle('desktop:close-file',id=>{unlocked();return files.close(id);});
+  handle('desktop:close-file',id=>files.close(id));
   handle('desktop:pin',async()=>{
     const pinned=!win.isAlwaysOnTop();
     win.setAlwaysOnTop(pinned);
@@ -243,7 +249,8 @@ app.whenReady().then(async()=>{
     const scheduleId=scope==='schedule'?options.scheduleId:undefined;
     if(closing)throw new Error('正在退出');
     if(scheduleId!==undefined)schedules.get(scheduleId);
-    unlocked();if(!backend.permission())throw new Error('请先在系统设置 → 隐私与安全性 → 辅助功能中允许「三级包」，再重新拖选目标。');
+    if(scope==='manual'&&queue.run)throw new Error('请先停止当前发送再重新绑定目标');
+    if(!backend.permission())throw new Error('请先在系统设置 → 隐私与安全性 → 辅助功能中允许「三级包」，再重新拖选目标。');
     cancelPick();return new Promise((resolve,reject)=>{
       const started=Date.now(),epoch=pickEpoch;picker={kind:'command',resolve,reject,timer:setInterval(()=>{
         const current=picker;
@@ -253,7 +260,11 @@ app.whenReady().then(async()=>{
           clearInterval(current.timer);picker=null;
           emit('desktop:pick-released',scope);
           current.resolve((async()=>{
-            const target=await backend.pick();
+            const controller=new AbortController();pickController=controller;
+            let target;
+            try{target=await backend.pick({route:options.route==='foreground'?'foreground':'auto',signal:controller.signal});}
+            catch(error){if(controller.signal.aborted)return {cancelled:true};throw error;}
+            finally{if(pickController===controller)pickController=null;}
             backend.retain(target.id);
             if(epoch!==pickEpoch){backend.release(target.id);return {cancelled:true};}
             if(scheduleId!==undefined){
@@ -343,7 +354,7 @@ app.whenReady().then(async()=>{
   });
   handle('desktop:schedule-draft-release',releaseDraft);
   handle('desktop:schedule-save',async value=>{
-    if(closing||picker)throw new Error('请先完成目标拾取或退出确认');
+    if(closing||picker||pickController)throw new Error('请先完成目标拾取或退出确认');
     if(savingSchedule)throw new Error('正在保存定时任务');
     const targetId=value?.targetId;
     const picked=targetId&&draftTarget?.id===targetId?draftTarget:null;
@@ -368,7 +379,7 @@ app.whenReady().then(async()=>{
   handle('desktop:schedule-move',(id,position)=>schedules.move(id,position));
   handle('desktop:schedule-group-save',value=>schedules.saveGroup(value));
   handle('desktop:schedule-group-action',(id,action)=>schedules.groupAction(id,action));
-  handle('desktop:start',options=>{if(closing)throw new Error('请先完成退出或升级确认');if(picker)throw new Error('请先完成目标拾取');return queue.start(options||{});});
+  handle('desktop:start',options=>{if(closing)throw new Error('请先完成退出或升级确认');if(picker||pickController)throw new Error('请先完成目标拾取');return queue.start(options||{});});
   handle('desktop:pause',()=>queue.pause());handle('desktop:resume',()=>queue.resume());handle('desktop:stop',()=>queue.stop());
   handle('desktop:close-prepare',async()=>{
     if(!closing)return false;

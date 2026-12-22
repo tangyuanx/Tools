@@ -1,8 +1,9 @@
 'use strict';
 const {AutomationWorker}=require('./windows-uia.cjs');
 const {randomUUID}=require('node:crypto');
-const {setTimeout:delay}=require('node:timers/promises');
-function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sleep=delay,sessionAddress=null,clock=()=>performance.now(),record=()=>{}}={}){
+const {setTimeout:delay,setImmediate:yieldNow}=require('node:timers/promises');
+const {protocolError}=require('./terminal-pipe.cjs');
+function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sleep=delay,sessionAddress=null,clock=()=>performance.now(),record=()=>{},terminalClient,passiveForeground=false}={}){
   const user=koffi.load('user32.dll'),kernel=koffi.load('kernel32.dll');
   const POINT=koffi.struct('CmdWinPoint',{x:'int32_t',y:'int32_t'});
   const RECT=koffi.struct('CmdWinRect',{left:'int32_t',top:'int32_t',right:'int32_t',bottom:'int32_t'});
@@ -10,6 +11,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
   const ENUM=koffi.proto('int __stdcall CmdWinChildEnum(void *window, intptr_t param)');
   const api={
     cursor:user.func('int __stdcall GetCursorPos(_Out_ CmdWinPoint *point)'),fromPoint:user.func('void * __stdcall WindowFromPoint(CmdWinPoint point)'),ancestor:user.func('void * __stdcall GetAncestor(void *window, uint32_t flags)'),
+    physicalCursor:user.func('int __stdcall GetPhysicalCursorPos(_Out_ CmdWinPoint *point)'),physicalWindow:user.func('void * __stdcall WindowFromPhysicalPoint(CmdWinPoint point)'),
     toClient:user.func('int __stdcall ScreenToClient(void *window, _Inout_ CmdWinPoint *point)'),toScreen:user.func('int __stdcall ClientToScreen(void *window, _Inout_ CmdWinPoint *point)'),clientRect:user.func('int __stdcall GetClientRect(void *window, _Out_ CmdWinRect *rect)'),iconic:user.func('int __stdcall IsIconic(void *window)'),metrics:user.func('int __stdcall GetSystemMetrics(int index)'),
     pid:user.func('uint32_t __stdcall GetWindowThreadProcessId(void *window, _Out_ uint32_t *pid)'),valid:user.func('int __stdcall IsWindow(void *window)'),enabled:user.func('int __stdcall IsWindowEnabled(void *window)'),visible:user.func('int __stdcall IsWindowVisible(void *window)'),
     className:user.func('int __stdcall GetClassNameW(void *window, _Out_ uint16_t *text, int length)'),title:user.func('int __stdcall GetWindowTextW(void *window, _Out_ uint16_t *text, int length)'),
@@ -35,7 +37,13 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
   function text(window,fn){const buf=Buffer.alloc(2048);const length=fn(window,buf,1024);return buf.subarray(0,Math.max(0,length)*2).toString('utf16le');}
   function identity(pid){const h=api.open(0x1000,0,pid);if(!h)throw new Error('无法读取目标进程，可能需要同等权限启动');try{const created=[0n],exit=[0n],kernelTime=[0n],userTime=[0n];if(!api.times(h,created,exit,kernelTime,userTime))throw new Error('目标进程已失效');const buffer=Buffer.alloc(65536),size=[32768];const hasPath=api.path(h,0,buffer,size);return {image:hasPath?buffer.subarray(0,size[0]*2).toString('utf16le'):null,created:String(created[0]),name:hasPath?buffer.subarray(0,size[0]*2).toString('utf16le').split('\\').pop().replace(/\.exe$/i,''):`进程 ${pid}`};}finally{api.close(h);}}
   function validate(id){
-    const t=targets.get(id);if(!t)throw new Error('目标绑定已失效');const current=pidOf(t.element),host=pidOf(t.window);
+    const t=targets.get(id);if(!t)throw new Error('目标绑定已失效');
+    if(t.pipe){
+      if(!t.pipe.owner.isCurrent()||t.stale)throw protocolError('stale');
+      if(t.review)throw protocolError('review');
+      return t;
+    }
+    const current=pidOf(t.element),host=pidOf(t.window);
     if(!api.valid(t.element)||!api.valid(t.window)||!api.enabled(t.element)||current.pid!==t.pid||current.thread!==t.thread||identity(t.pid).created!==t.created||text(t.element,api.className)!==t.className||!same(api.ancestor(t.element,2),t.window)||host.pid!==t.host.pid||host.thread!==t.host.thread||identity(host.pid).created!==t.host.created||text(t.window,api.className)!==t.host.className)throw new Error('目标窗口已关闭或被替换，请重新绑定');
     // Hidden MobaXterm tabs keep their own MoTTY HWND and message handler.
     // Visibility is not session identity; never redirect to the visible tab.
@@ -158,9 +166,13 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     if(nativeEdit(focusedClass)&&(BigInt(api.style(focus,-16))&0x800n)!==0n)throw new Error('目标输入区为只读');
     t.inputFocus=focus;t.focusThread=t.consoleWindow?0:pidOf(focus).thread;checkNativeFocus(t);
   }
-  function drop(id){const t=targets.get(id);targets.delete(id);if(t?.automation)void worker.call('drop',{targetId:t.automation.targetId}).catch(()=>{});}
-  async function pick(){
-    const point={};if(!api.cursor(point))throw new Error('无法读取指针位置');let element=api.fromPoint(point);if(!element)throw new Error('未找到目标窗口');
+  function drop(id){
+    const t=targets.get(id);targets.delete(id);
+    if(t?.automation)void worker.call('drop',{targetId:t.automation.targetId}).catch(()=>{});
+    if(t?.pipe)void terminalClient.revoke(t.pipe).catch(()=>{});
+  }
+  async function pick({route,signal}={}){
+    const point={};if(!api.physicalCursor(point))throw new Error('无法读取指针位置');let element=api.physicalWindow(point);if(!element)throw new Error('未找到目标窗口');
     const window=api.ancestor(element,2),hostId=pidOf(window),hit=pidOf(element);if(!window||!hit.pid||!hostId.pid||excluded.has(hit.pid)||excluded.has(hostId.pid))throw new Error('不能将工具自身绑定为目标');
     const hostInfo=identity(hostId.pid);
     if(/^MobaXterm(?:_|$)/i.test(hostInfo.name))element=mobaTerminal(element,window,point)||element;
@@ -168,6 +180,20 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     const className=text(element,api.className),processInfo=hostId.pid===pid?hostInfo:identity(pid),id=randomUUID();
     const terminalWebView=/^terminal$/i.test(hostInfo.name)&&text(window,api.className)==='Tauri Window';
     if(terminalWebView&&className!=='Chrome_RenderWidgetHostHWND')throw new Error('请拖到 Terminal 的终端正文区域');
+    if(terminalWebView&&terminalClient&&route!=='foreground'){
+      const owner={pid:hostId.pid,isCurrent:()=>{
+        try{const current=identity(hostId.pid);return !!hostInfo.image&&current.created===hostInfo.created&&current.image===hostInfo.image;}
+        catch{return false;}
+      }};
+      const pipe=await terminalClient.bind(owner,{...point,window:pointer(window)},{signal});
+      if(signal?.aborted||!owner.isCurrent()){
+        void terminalClient.revoke(pipe).catch(()=>{});
+        throw protocolError(signal?.aborted?'cancelled':'stale');
+      }
+      targets.set(id,{id,pipe,background:true,kind:'terminal-pipe',epoch:0});
+      for(const [key,target] of targets)if(key!==id&&!target.refs)drop(key);
+      return {id,name:'Terminal',title:pipe.label,sessionName:pipe.label,detail:'已授权的连接实例',strategy:'Terminal 后台投递'};
+    }
     const terminal=nativeTerminal(className,processInfo.name),background=nativeEdit(className)||terminal;
     const consoleWindow=same(element,window)&&/^ConsoleWindowClass$/i.test(className);
     if(/^(Button|Static|ScrollBar|SysListView32|SysTreeView32|SysTabControl32|ToolbarWindow32)$/i.test(className))throw new Error('此区域不是文本输入区，请选择实际文本框或终端输入区');
@@ -178,6 +204,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       if(terminalWebView&&!automation?.sessionBound)throw new Error('无法确认 Terminal 的输入区和页签，请重新绑定');
     }
     if(!background&&/^(?:WindowsTerminal|Xshell\w*|SecureCRT|MobaXterm(?:_.*)?)$/i.test(hostInfo.name)&&!automation?.sessionBound)throw new Error('此终端未提供可区分的会话身份，请将会话拆为独立窗口后重新绑定');
+    if(passiveForeground&&automation?.requiresNativeFocus&&!consoleWindow)throw new Error('已识别页签，但无法确认具体输入区。请拖到终端正文内重新绑定。');
     const local={...point};if(!api.toClient(element,local))throw new Error('无法定位所选输入区');
     // A page drop may be outside the terminal's own input rectangle. This
     // metadata is never used to click/focus a background terminal.
@@ -255,6 +282,23 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
     catch(error){if(delivery)delivery.reason='uia';recordCheck(delivery,'uia','failed',started);throw error;}
     recordCheck(delivery,'uia','passed',started);
   }
+  function focusWait(message='等待切回已绑定的终端输入区'){
+    return Object.assign(new Error(message),{code:'FOCUS_WAIT'});
+  }
+  async function checkPassiveFocus(t){
+    if(!same(api.foreground(),t.window)||modifiers()||(api.key(1)&0x8000)!==0)throw focusWait();
+    if(t.automation){
+      try{await worker.call('verify',{targetId:t.automation.targetId});}
+      catch(error){if(error.code==='UIA_WAIT')throw focusWait(error.message);throw error;}
+    }
+    validate(t.id);
+    if(!same(api.foreground(),t.window)||modifiers()||(api.key(1)&0x8000)!==0)throw focusWait();
+    if(!t.automation||t.automation.requiresNativeFocus){
+      const focus=gui(t.consoleWindow?0:t.thread).focus;
+      if(!api.valid(focus)||!api.enabled(focus)||!same(t.element,focus)||!same(api.fromPoint(clientPoint(t)),t.element))throw focusWait();
+      t.inputFocus=focus;t.focusThread=t.consoleWindow?0:pidOf(focus).thread;
+    }
+  }
   function verifyFocus(t,delivery){
     const started=clock();
     try{
@@ -288,10 +332,17 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       if(!char&&delivery?.lastCharacterAt!==undefined)delivery.lastCharToEnterMs=clock()-delivery.lastCharacterAt;
       sendBackground(t,char,delivery);
     }else{
-      if(t.automation)await verifyAutomation(t,delivery);
+      if(passiveForeground&&(!same(api.foreground(),t.window)||(api.key(1)&0x8000)!==0)){
+        if(delivery)delivery.reason='focus';throw focusWait();
+      }
+      if(t.automation){
+        try{await verifyAutomation(t,delivery);}
+        catch(error){if(passiveForeground&&error.code==='UIA_WAIT')throw focusWait(error.message);throw error;}
+      }
       if(t.epoch!==epoch)throw new Error('发送已取消');
       validateDelivery(id,delivery);
-      verifyFocus(t,delivery);
+      try{verifyFocus(t,delivery);}catch(error){if(passiveForeground)throw focusWait(error.message);throw error;}
+      if(passiveForeground&&(api.key(1)&0x8000)!==0){if(delivery)delivery.reason='focus';throw focusWait();}
       // Map VK_RETURN to the main Enter key (MAPVK_VK_TO_VSC). A zero
       // scan code can be filtered by terminals.
       const layout=char?null:api.layout(t.focusThread||t.thread);
@@ -303,7 +354,7 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       }
       const held=modifiers();
       if(delivery)delivery.modifiers=held;
-      if(held){if(delivery)delivery.reason='modifiers';throw new Error('检测到修饰键按下，已停止投递');}
+      if(held){if(delivery)delivery.reason='modifiers';const message='检测到修饰键按下，已停止投递';throw passiveForeground?focusWait(message):new Error(message);}
       if(char){for(let i=0;i<char.length;i++)keyPair(char.charCodeAt(i),4,delivery);}
       else{
         if(!scan){if(delivery)delivery.reason='layout';throw new Error('无法识别目标键盘的回车键，已停止投递');}
@@ -324,11 +375,37 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
       }
       record({...delivery,outcome});
     },
-    deliveryInfo(id,delivery){const t=validateDelivery(id,delivery);return {key:`${t.pid}:${t.created}:${pointer(t.element)}:${t.className}`,background:t.background};},
+    deliveryInfo(id,delivery){
+      const t=validateDelivery(id,delivery);
+      const key=t.pipe?`terminal:${t.pipe.owner.pid}:${t.pipe.instance}`:`${t.pid}:${t.created}:${pointer(t.element)}:${t.className}`;
+      return {key,background:t.background};
+    },
     async warmupPicker(){await worker.launch().promise;},
     hasTarget:id=>targets.has(id),setExcludedPids:pids=>{excluded=new Set([process.pid,...pids]);},permission:()=>true,mouseDown:()=>(api.key(1)&0x8000)!==0,escapeDown:()=>(api.key(27)&0x8000)!==0,pick,pointerHit,
-    async prepare(id,delivery){
-      const t=validateDelivery(id,delivery);if(t.background)return {background:true};const previous=api.foreground(),epoch=t.epoch;
+    async waitForTarget(id,delivery,{signal,expiresAt=Date.now()+60000,onWait}){
+      if(!passiveForeground)return;
+      for(;;){
+        signal.throwIfAborted();
+        if(Date.now()>expiresAt)throw protocolError('expired');
+        const t=validateDelivery(id,delivery);
+        if(t.background)return;
+        try{await checkPassiveFocus(t);return;}
+        catch(error){if(error.code!=='FOCUS_WAIT')throw error;}
+        onWait('focus');
+        await delay(100,undefined,{signal});
+      }
+    },
+    async prepare(id,delivery,{signal,expiresAt}={}){
+      const t=validateDelivery(id,delivery);
+      if(t.pipe)return {lineDelivery:'pipe'};
+      if(t.background)return {background:true,lineDelivery:t.terminal?'native':undefined};
+      if(passiveForeground){
+        await checkPassiveFocus(t);
+        signal?.throwIfAborted();
+        if(expiresAt!==undefined&&Date.now()>expiresAt)throw protocolError('expired');
+        return {inlineEnter:true};
+      }
+      const previous=api.foreground(),epoch=t.epoch;
       try{
         const deadline=Date.now()+2000;
         for(let held;(held=modifiers());){
@@ -367,12 +444,50 @@ function createBackend({koffi=require('koffi'),worker=new AutomationWorker(),sle
         throw error;
       }
     },
+    async line(id,text,delivery,options){
+      const t=validateDelivery(id,delivery);
+      if(!t.pipe){
+        const units=Array.from(text);
+        let slice=clock();
+        for(let i=0;i<units.length;i++){
+          options.signal.throwIfAborted();
+          await send(id,units[i],delivery,i===units.length-1);
+          if(i%16===15||clock()-slice>8){await yieldNow();slice=clock();}
+        }
+        options.signal.throwIfAborted();
+        if(options.enter)await send(id,null,delivery);
+        return;
+      }
+      delivery.phase='body';
+      const outcome=await terminalClient.sendLine(t.pipe,text,options);
+      delivery.bodyBytes=outcome.bodyBytes;
+      if(outcome.status==='partial'||outcome.status==='unknown'){
+        for(const candidate of targets.values()){
+          if(candidate.pipe?.owner.pid===t.pipe.owner.pid&&candidate.pipe.instance===t.pipe.instance)candidate.review=true;
+        }
+      }
+      if(outcome.status==='written'){
+        delivery.body='written';delivery.enterStatus=outcome.cr?'pipe-written':'disabled';
+        return;
+      }
+      if(outcome.status==='partial'){
+        delivery.body='partial';delivery.reason='pipe-partial';
+        throw new Error(`Terminal 已写入 ${outcome.bodyBytes} 字节正文，未写入 CR，已停止余下命令`);
+      }
+      if(outcome.status==='unknown'){
+        delivery.body='uncertain';if(options.enter)delivery.enterStatus='uncertain';delivery.reason='pipe-unknown';
+        throw protocolError('unknown');
+      }
+      if(outcome.code==='stale')t.stale=true;
+      delivery.reason=outcome.code==='stale'?'target':outcome.code==='cancelled'?'cancelled':'pipe-rejected';
+      throw protocolError(outcome.code);
+    },
     character(id,char,delivery,last){return send(id,char,delivery,last);},enter(id,delivery){return send(id,null,delivery);},
     finish(id,context,{failed=false}={}){
       const t=targets.get(id);
       if(t){t.epoch++;t.inputFocus=null;t.foregroundContext=null;}
       if(!failed&&t&&context?.previous&&api.valid(context.previous)&&same(api.foreground(),t.window))api.activate(context.previous);
-    },dispose(){worker.dispose();targets.clear();},
+    },dispose(){for(const [id,t] of targets)if(t.pipe)drop(id);targets.clear();worker.dispose();},
   };
 }
 module.exports={createBackend};

@@ -7,16 +7,16 @@ const MAX_BYTES=256*1024;
 const MAX_PENDING=128;
 const checks=['passed','failed'];
 const enums={
-  kind:['windows-terminal','classic-console','moba','putty','edit','uia','foreground','unknown'],
+  kind:['terminal-pipe','windows-terminal','classic-console','moba','putty','edit','uia','foreground','unknown'],
   phase:['prepare','body','enter','finish'],
-  body:['none','possible','uncertain'],
-  enterStatus:['disabled','pending','rejected','uncertain','windows-input','background-message'],
-  reason:['none','cancelled','target','prepare','uia','focus','modifiers','layout','input-incomplete','input-rejected','background-message','background-permission','unexpected'],
+  body:['none','possible','uncertain','partial','written'],
+  enterStatus:['disabled','pending','rejected','uncertain','windows-input','background-message','pipe-written'],
+  reason:['none','cancelled','target','prepare','uia','focus','modifiers','layout','input-incomplete','input-rejected','background-message','background-permission','pipe-rejected','pipe-partial','pipe-unknown','unexpected'],
   outcome:['completed','failed','cancelled'],
   uiaCheck:checks,focusCheck:checks,enterUiaCheck:checks,enterFocusCheck:checks,
 };
 const integers={
-  length:100000,modifiers:15,layoutLanguageId:0xffff,enterScan:0xffff,
+  length:100000,bodyBytes:16*1024,modifiers:15,layoutLanguageId:0xffff,enterScan:0xffff,
   bodyExpected:200000,bodyInserted:200000,enterExpected:2,enterInserted:2,
   uiaChecks:100003,focusChecks:100003,
 };

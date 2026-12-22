@@ -7,12 +7,13 @@ const {createBackend}=require('../electron/native/windows.cjs');
 const {SendQueue}=require('../electron/queue.cjs');
 const {DeliveryBroker}=require('../electron/delivery.cjs');
 
-function setup({className='CustomTerminal',hostClass='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{},record,clock}={}){
+function setup({className='CustomTerminal',hostClass='CustomTerminal',automation=null,pickError=null,processName='Fixture',hostName=processName,hostPid=123,sessionAddress=()=>null,sleep=async()=>{},record,clock,terminalClient,passiveForeground}={}){
   const state={foreground:99,cursor:{x:-500,y:260},origin:{x:-540,y:200},focus:10,alive:true,enabled:true,readonly:false,covered:false,clicks:0,warps:0,mouse:[],keys:[],keyboard:[],shortInput:false,calls:[],verify:null,onFocus:null,activate:true,failClick:false,partialClick:null,messages:[],postSuccess:true,visible:true,parent:1,hostPid,hostReplaced:false,element:10,elementTitle:'会话一',hostTitle:'终端窗口'};
   Object.assign(state,{held:new Set(),layout:1,enterScan:0x1c,activations:[]});
   const metrics={76:-1920,77:-200,78:3840,79:1280};
   const functions={
     GetCursorPos:p=>{Object.assign(p,state.cursor);return 1;},SetCursorPos:(x,y)=>{state.warps++;state.cursor={x,y};return 1;},
+    GetPhysicalCursorPos:p=>{Object.assign(p,state.cursor);return 1;},WindowFromPhysicalPoint:()=>state.covered?88:state.element,
     WindowFromPoint:()=>state.covered?88:state.element,GetAncestor:()=>state.parent,GetWindowThreadProcessId:(hwnd,pid)=>{pid[0]=hwnd===99?999:hwnd===1?state.hostPid:123;return hwnd===1&&hostPid!==123?8:7;},
     IsWindow:h=>h&&state.alive?1:0,IsWindowEnabled:()=>+state.enabled,IsWindowVisible:()=>+state.visible,
     GetClassNameW:(h,b)=>{const text=h===state.element||h===10||h===20?className:hostClass;b.write(text,'utf16le');return text.length;},
@@ -51,9 +52,86 @@ function setup({className='CustomTerminal',hostClass='CustomTerminal',automation
     const name=signature.match(/__stdcall (\w+)\(/)[1];assert.ok(functions[name],name);return functions[name];
   }})};
   const worker={async call(method,args){state.calls.push(method);if(method==='pick'){if(pickError)throw pickError;return automation||{supported:false};}if(method==='focus'&&state.onFocus)return state.onFocus(args);if(method==='verify'&&state.verify)return state.verify();return true;},dispose(){}};
-  const backend=createBackend({koffi,worker,sleep,sessionAddress,record,clock});
+  const backend=createBackend({koffi,worker,sleep,sessionAddress,record,clock,terminalClient,passiveForeground});
   return {state,backend};
 }
+
+test('authorized Terminal lines follow the connection instance without Win32 or UIA input after binding',async()=>{
+  const routed=[];
+  const terminalClient={
+    async bind(owner,hit){assert.deepEqual([owner.pid,owner.isCurrent(),hit],[456,true,{x:-500,y:260,window:'1'}]);return {owner,instance:'original-instance',label:'原会话'};},
+    async sendLine(grant,text,options){routed.push([grant.instance,text,options.enter,options.characterInterval]);return {status:'written',bodyBytes:Buffer.byteLength(text),cr:options.enter};},
+    async revoke(){},
+  };
+  const {state,backend}=setup({terminalClient,passiveForeground:true,hostName:'terminal',hostClass:'Tauri Window',className:'Chrome_RenderWidgetHostHWND',processName:'msedgewebview2',hostPid:456});
+  const target=await backend.pick();assert.equal(target.strategy,'Terminal 后台投递');
+  assert.equal(backend.deliveryInfo(target.id).background,true);
+  state.visible=false;state.covered=true;state.element=20;state.held.add(17);
+  const queue=new SendQueue(new DeliveryBroker(backend).channel());
+  const done=new Promise(resolve=>queue.on('state',event=>{if(['completed','failed'].includes(event.type))resolve(event);}));
+  queue.start({targetId:target.id,commands:['中😀','第二行'],characterInterval:0,interval:50,enter:true});
+  assert.equal((await done).type,'completed');
+  assert.deepEqual(routed,[['original-instance','中😀',true,0],['original-instance','第二行',true,0]]);
+  assert.deepEqual([state.calls,state.keys,state.messages,state.activations],[[],[],[],[]]);
+  state.hostReplaced=true;assert.throws(()=>backend.deliveryInfo(target.id),{code:'stale'});
+});
+
+test('production foreground waits for the user and sends only after the same target is focused',async()=>{
+  const {state,backend}=setup({passiveForeground:true});
+  const target=await backend.pick();
+  const queue=new SendQueue(new DeliveryBroker(backend).channel());
+  const done=new Promise(resolve=>queue.on('state',event=>{
+    if(event.waiting==='focus'){assert.deepEqual(state.keys,[]);state.foreground=1;}
+    if(['completed','failed'].includes(event.type))resolve(event);
+  }));
+  queue.start({targetId:target.id,commands:['A'],characterInterval:0,enter:false});
+  assert.equal((await done).type,'completed');
+  assert.deepEqual(state.keys,[65]);assert.deepEqual(state.activations,[]);assert.equal(state.clicks,0);
+});
+
+test('passive foreground rejects a shared tab without a distinct input element',async()=>{
+  const {backend,state}=setup({passiveForeground:true,hostName:'WindowsTerminal',automation:{targetId:'tab',sessionBound:true,requiresNativeFocus:true}});
+  await assert.rejects(backend.pick(),/无法确认具体输入区/);
+  assert.deepEqual(state.activations,[]);
+  assert.deepEqual(state.keys,[]);
+});
+
+test('Stop preserves a known Terminal prefix and never starts another line',async()=>{
+  const requests=[];
+  let startLine;
+  const started=new Promise(resolve=>startLine=resolve);
+  const terminalClient={
+    async bind(owner){return {owner,instance:'original-instance',label:'原会话'};},
+    async sendLine(_grant,text,{signal}){
+      requests.push(text);startLine();
+      await once(signal,'abort');
+      return {status:'partial',bodyBytes:2,cr:false};
+    },
+    async revoke(){},
+  };
+  const {backend}=setup({terminalClient,passiveForeground:true,hostName:'terminal',hostClass:'Tauri Window',className:'Chrome_RenderWidgetHostHWND',processName:'msedgewebview2',hostPid:456});
+  const target=await backend.pick();
+  const queue=new SendQueue(new DeliveryBroker(backend).channel());
+  queue.start({targetId:target.id,commands:['abc','never'],characterInterval:25,enter:true});
+  await started;
+  const result=await queue.stop();
+  assert.equal(result.type,'stopped');
+  assert.equal(result.total,0);
+  assert.deepEqual([result.delivery.body,result.delivery.bodyBytes,result.delivery.enterStatus],['partial',2,'pending']);
+  assert.deepEqual(requests,['abc']);
+  assert.throws(()=>backend.deliveryInfo(target.id),{code:'review'});
+});
+
+test('missing Terminal capability requires a new, explicit foreground pick',async()=>{
+  const unsupported=Object.assign(new Error('Terminal 不支持后台'),{code:'unsupported'});
+  const terminalClient={async bind(){throw unsupported;}};
+  const {state,backend}=setup({terminalClient,passiveForeground:true,hostName:'terminal',hostClass:'Tauri Window',className:'Chrome_RenderWidgetHostHWND',processName:'msedgewebview2',hostPid:456,automation:{targetId:'textarea',sessionBound:true}});
+  await assert.rejects(backend.pick(),{code:'unsupported'});
+  assert.deepEqual(state.calls,[]);
+  const target=await backend.pick({route:'foreground'});
+  assert.equal(backend.deliveryInfo(target.id).background,false);
+  assert.deepEqual(state.calls,['pick','commit']);
+});
 
 test('terminal without UIA text patterns binds the selected HWND and client position',async()=>{
   const {backend,state}=setup();const t=await backend.pick();assert.equal(t.strategy,'所选区域聚焦输入');state.cursor={x:1919,y:-200};

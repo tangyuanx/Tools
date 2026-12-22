@@ -359,7 +359,7 @@ export function initSchedules({desktop,initial,initialGroups=[],icon,getSourceCo
     if(picking||busy||!canPick())return;picking='dragging';error();renderTarget();render();
     const scheduleId=id||undefined;
     try{
-      const result=await desktop.pickTarget({scope:'schedule',scheduleId});
+      const result=await desktop.pickTarget({scope:'schedule',scheduleId,route:$('scheduleForeground').checked?'foreground':'auto'});
       if(result?.cancelled)return;
       if(scheduleId){
         jobs=result.jobs;target=result.target;

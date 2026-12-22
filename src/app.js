@@ -57,19 +57,20 @@ function clearWarning(){
 $('dismissDeliveryStatus').addEventListener('click',clearWarning);
 
 function showDeliveryResult({type,total,delivery,error}){
-  const uncertain=delivery?.enterStatus==='uncertain'||delivery?.body==='uncertain';
-  if(type!=='failed'&&!uncertain)return;
+  const uncertain=delivery?.enterStatus==='uncertain'||delivery?.body==='uncertain'||delivery?.body==='partial';
+  if(type!=='failed'&&type!=='stopped'&&!uncertain)return;
   const count=`已投递 ${total} 条`;
   if(delivery){
     const phase={prepare:'准备目标时停止',body:'输入正文时停止',enter:'输入 Enter 时停止',finish:'结束投递时停止'}[delivery.phase];
-    const body={none:'正文尚未投递',possible:'正文可能已进入目标',uncertain:'正文插入结果不确定'}[delivery.body];
-    const enter={pending:'Enter 尚未尝试',rejected:'Enter 已尝试',uncertain:'Enter 插入结果不确定','windows-input':'Enter 已提交到 Windows 系统输入流','background-message':'Enter 已投递到后台输入区'}[delivery.enterStatus];
+    const body={none:'正文尚未投递',possible:'正文可能已进入目标',uncertain:'正文写入结果不确定',written:'正文已写入',partial:`已写入 ${delivery.bodyBytes} 字节正文`}[delivery.body];
+    const enter={pending:'Enter 尚未投递',rejected:'Enter 已尝试',uncertain:'Enter 插入结果不确定','windows-input':'Enter 已提交到 Windows 系统输入流','background-message':'Enter 已投递到后台输入区','pipe-written':'已写入 CR'}[delivery.enterStatus];
     const held=['Ctrl','Alt','Shift','Win'].filter((_,i)=>delivery.modifiers&(1<<i)).join('、');
     const reason={
-      target:'目标已关闭、替换或不可输入',prepare:'无法准备目标输入区',uia:'页签、窗格或输入区焦点校验失败',
+      target:error||'目标已关闭、替换或不可输入',prepare:'无法准备目标输入区',uia:'页签、窗格或输入区焦点校验失败',
       focus:'目标已失去前台或输入区焦点',modifiers:held?`${held} 仍按下`:'修饰键仍按下',layout:'无法识别目标键盘的 Enter 扫描码',
       'input-incomplete':'Windows 接收的按键不完整','input-rejected':'Windows 未接收本次按键','background-permission':'目标权限阻止后台投递',
       'background-message':'后台投递失败',unexpected:'投递遇到系统错误',
+      'pipe-rejected':error,'pipe-partial':'当前行仅部分写入，请核对后再继续','pipe-unknown':'当前行结果未知，请核对后再继续',cancelled:'已停止',
     }[delivery.reason];
     showWarning([phase,reason,body,enter,count].filter(Boolean).join(' · '));
   }else showWarning(['投递停止',error,count].filter(Boolean).join(' · '));
@@ -338,11 +339,10 @@ function renderControls(){
   $('targetAnchor').classList.toggle('locked',locked);
   $('targetButton').disabled=locked;
   $('targetEdit').disabled=locked||picking;
-  $('openFilesButton').disabled=locked;
   $('settingsButton').disabled=locked;
   $('sendButton').disabled=Boolean(editorPick);
   $('repeatButton').disabled=Boolean(editorPick);
-  $('editor').readOnly=locked||!hasFile;
+  $('editor').readOnly=!hasFile;
   $('idleActions').hidden=locked;
   $('runControls').hidden=!locked;
   $('sendProgress').hidden=!locked;
@@ -369,7 +369,7 @@ function placeCursor(position,selectEnd=position,focus=true,reveal=true,directio
 function revealCursor(position){const f=active();if(!f)return;const line=linesOf(f.text).findLast(l=>l.start<=position);const height=parseFloat(getComputedStyle($('editor')).lineHeight),pad=parseFloat(getComputedStyle($('editor')).paddingTop);const y=pad+(line?.index||0)*height;const scroller=$('editorScroller');if(y<scroller.scrollTop+20||y+height>scroller.scrollTop+scroller.clientHeight-30)scroller.scrollTo({top:Math.max(0,y-scroller.clientHeight/3),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}
 $('editor').addEventListener('input',()=>{
   const f=active();
-  if(!f||run)return;
+  if(!f)return;
   f.text=$('editor').value;
   f.lines=linesOf(f.text);
   f.exhausted=false;
@@ -383,7 +383,7 @@ for(const event of ['select','selectionchange','click','keyup']){
   $('editor').addEventListener(event,syncSelection);
 }
 $('editor').addEventListener('pointerdown',event=>{
-  if(!active()||run||event.button!==0)return;
+  if(!active()||event.button!==0)return;
   active().exhausted=false;
   editorDrag={id:event.pointerId,x:event.clientX,y:event.clientY};
 });
@@ -408,7 +408,7 @@ function endEditorDrag(event){
 document.addEventListener('pointerup',endEditorDrag);
 document.addEventListener('pointercancel',endEditorDrag);
 $('editor').addEventListener('keydown',event=>{
-  if(active()&&!run&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))active().exhausted=false;
+  if(active()&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown'].includes(event.key))active().exhausted=false;
 });
 $('editor').addEventListener('compositionstart',()=>{composing=true;});
 $('editor').addEventListener('compositionend',()=>{
@@ -431,7 +431,7 @@ $('sceneBackdrop').addEventListener('click',()=>setScenes(false,true));
 narrowScenes.addEventListener('change',event=>setScenes(!event.matches));
 $('sceneList').addEventListener('click',event=>{
   const button=event.target.closest('button');
-  if(!button||run)return;
+  if(!button)return;
   const {remove,file,disclose,start}=button.dataset;
   if(remove){requestClose(remove);return;}
   if(start!==undefined){
@@ -477,7 +477,6 @@ $('openFilesButton').addEventListener('click',openFiles);
 $('emptyOpenFiles').addEventListener('click',openFiles);
 
 async function openFiles(){
-  if(run)return;
   hideMenu();
   syncSelection();
   try{
@@ -498,8 +497,8 @@ async function openFiles(){
 function scheduleSave(file,delay=AUTOSAVE_DELAY){
   clearTimeout(file.saveTimer);
   file.saveTimer=setTimeout(()=>{
-    if(run||closingId===file.id||quitPending||composing&&file===active()){
-      if(run||composing&&file===active())scheduleSave(file);
+    if(closingId===file.id||quitPending||composing&&file===active()){
+      if(composing&&file===active())scheduleSave(file);
       return;
     }
     void saveFile(file,{automatic:true});
@@ -507,7 +506,7 @@ function scheduleSave(file,delay=AUTOSAVE_DELAY){
 }
 
 async function saveFile(f=active(),{closing=false,automatic=false}={}){
-  if(!f||run&&!closing)return false;
+  if(!f)return false;
   clearTimeout(f.saveTimer);
   const pending=f.saving;
   if(pending)await pending;
@@ -609,7 +608,7 @@ function setPicking(value){
 async function beginTargetPick(){
   setPicking('dragging');
   try{
-    const picked=await desktop.pickTarget();
+    const picked=await desktop.pickTarget({route:$('targetForeground').checked?'foreground':'auto'});
     if(!picked.cancelled){
       target=picked;
     }
@@ -669,7 +668,7 @@ async function startSending(repeating=false){
     return;
   }
   const repeat=repeating?settings.repeat:'once';
-  const current={id:null,repeating,fileId:f.id,plan,paused:false,start:f.start,end:f.end,direction:f.direction};
+  const current={id:null,repeating,fileId:f.id,text:f.text,plan,paused:false,start:f.start,end:f.end};
   run=current;
   clearWarning();
   hideMenu();
@@ -699,22 +698,26 @@ desktop.onQueue(event=>{
   if(['completed','stopped','failed'].includes(event.type)){
     run=null;
     const f=active();
-    if(f?.id===r.fileId){
+    if(f?.id===r.fileId&&f.text===r.text&&f.start===r.start&&f.end===r.end){
       const successful=event.type==='completed'&&event.delivery?.enterStatus!=='uncertain'&&event.delivery?.body!=='uncertain';
       if(successful&&!r.repeating){
         const last=r.plan.commands.at(-1);
         const next=f.lines.slice(last.index+1).find(line=>validCommand(line.raw,settings.prefixes));
         f.exhausted=!next;
         const cursor=next?.start??last.start;
-        placeCursor(cursor,cursor,commandVisible());
+        placeCursor(cursor,cursor,false);
         flashSent(f,last.index);
-      }else placeCursor(r.start,r.end,commandVisible(),false,r.direction);
+      }else if(event.type!=='completed'&&!r.repeating&&event.total>0){
+        const remaining=r.plan.commands[event.index];
+        if(remaining)placeCursor(Math.max(r.start,remaining.start),r.end,false);
+      }
     }
     renderControls();
     showDeliveryResult(event);
     return;
   }
-  status(`${event.paused?'已暂停':'正在投递'} · ${event.index+1}/${event.commandCount} 条 · 第 ${event.round}${event.rounds?'/'+event.rounds:''} 轮`);
+  const waiting={focus:'等待切回原目标输入区',terminal:'等待原会话可写入',resource:'等待投递资源'}[event.waiting];
+  status(`${event.paused?'已暂停':waiting||'正在投递'} · ${event.index+1}/${event.commandCount} 条 · 第 ${event.round}${event.rounds?'/'+event.rounds:''} 轮`);
   if(event.type!=='progress')renderControls();
 });
 async function stopSending(){try{await desktop.stop();}catch(error){toast(error.message);}}
@@ -727,7 +730,7 @@ $('repeatButton').addEventListener('click',()=>{
 });
 $('pauseButton').addEventListener('click',async()=>{if(!run)return;try{if(run.paused)await desktop.resume();else await desktop.pause();}catch(error){toast(error.message);}});$('stopButton').addEventListener('click',stopSending);
 function openFind(){
-  if(!active()||run)return;
+  if(!active())return;
   hideMenu();
   const wasHidden=$('findBar').hidden;
   $('findBar').hidden=false;
@@ -891,7 +894,7 @@ initSchedules({
  desktop,initial:config.schedules||[],initialGroups:config.scheduleGroups||[],icon,
  getSourceCommands:scheduleSourceCommands,
  getFiles:()=>files.map(({id,name,text,path})=>({id,name,text,path,active:id===activeId})),
- beginEditorPick,getSettings:()=>settings,canPick:()=>!run&&!picking,toast,
+ beginEditorPick,getSettings:()=>settings,canPick:()=>!picking,toast,
 });
 if(config.session?.failed)toast(`${config.session.failed} 个文件未能重新打开，请检查文件是否已移动或删除`);
 initSuite({

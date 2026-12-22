@@ -5,6 +5,7 @@ const fs=require('node:fs/promises');const path=require('node:path');
 const {SendQueue}=require('./queue.cjs');
 
 const labelForTarget=target=>[target.alias||target.sessionName||target.title||target.name,target.sessionAddress].filter(Boolean).join(' · ');
+const START_GRACE_MS=60_000;
 
 function configuration(value){
   if(!value||typeof value!=='object')throw new Error('任务配置无效');
@@ -23,7 +24,7 @@ class ScheduleManager extends EventEmitter {
   constructor({backend,broker,file=null,clock=()=>Date.now(),setTimer=setTimeout,clearTimer=clearTimeout}){
     super();Object.assign(this,{backend,broker,file,clock,setTimer,clearTimer});this.jobs=new Map();this.groups=new Map();this.lanes=new Map();this.writes=Promise.resolve();this.closing=false;
   }
-  snapshot(){return [...this.jobs.values()].map(j=>({id:j.id,...j.config,target:j.target?{...j.target}:null,targetLabel:j.targetLabel,enabled:j.enabled,status:j.status,nextAt:j.nextAt,lastAt:j.lastAt,count:j.count,error:j.error}));}
+  snapshot(){return [...this.jobs.values()].map(j=>({id:j.id,...j.config,target:j.target?{...j.target}:null,targetLabel:j.targetLabel,enabled:j.enabled,status:j.status,nextAt:j.nextAt,lastAt:j.lastAt,count:j.count,error:j.error,delivered:j.delivered}));}
   groupSnapshot(){return [...this.groups.values()].map(g=>({...g}));}
   publish(){this.emit('state',this.snapshot());this.emit('groups',this.groupSnapshot());}
   async load(){
@@ -39,7 +40,7 @@ class ScheduleManager extends EventEmitter {
     }
   }
   entry(id,config,target,targetLabel=''){
-    return {id,config,target,targetLabel,enabled:false,status:target?'paused':'unbound',nextAt:null,lastAt:null,count:0,error:'',timer:null,queue:null,generation:0};
+    return {id,config,target,targetLabel,enabled:false,status:target?'paused':'unbound',nextAt:null,lastAt:null,count:0,error:'',timer:null,queue:null,generation:0,delivered:0,requiresReview:false};
   }
   persist(){
     if(!this.file)return Promise.resolve();
@@ -102,6 +103,7 @@ class ScheduleManager extends EventEmitter {
       if(value.start){if(!target||!this.backend.hasTarget(target.id))throw new Error('请先绑定此任务的目标');if(config.mode==='once'&&config.at<=this.clock())throw new Error('发送时间需要晚于当前时间');}
       if(target&&!this.backend.hasTarget(target.id))throw new Error('目标已失效，请重新绑定');
       if(old)await this.halt(old);
+      if(old?.requiresReview&&value.start){this.publish();throw new Error('请核对上次结果并先保存剩余命令，再单独启动任务');}
       if(target)this.backend.retain(target.id);
       const label=target?labelForTarget(target):old?.targetLabel||'';
       const j=this.entry(id,config,target?{...target}:null,label),before=new Map(this.jobs);this.jobs.set(id,j);
@@ -127,19 +129,20 @@ class ScheduleManager extends EventEmitter {
       throw new Error('目标未保存：'+error.message);
     }
     if(previousTarget)this.backend.release(previousTarget.id);
-    job.status='paused';job.error='';
+    job.status='paused';if(!job.requiresReview)job.error='';
     this.publish();
     return {jobs:this.snapshot(),paused};
   });}
   checkStart(j,now=this.clock()){
     if(this.closing)throw new Error('正在退出');
+    if(j.requiresReview)throw new Error('请先核对上次投递结果，编辑并保存剩余命令');
     if(!j.target||!this.backend.hasTarget(j.target.id))throw new Error('请先编辑任务并重新绑定目标');
     this.backend.deliveryInfo(j.target.id);
     if(j.config.mode==='once'&&j.config.at<=now)throw new Error('发送时间已过，请重新设置');
   }
   arm(j,now=this.clock(),checked=false){
     if(!checked)this.checkStart(j,now);
-    j.enabled=true;j.error='';j.status='scheduled';j.generation++;j.nextAt=j.config.mode==='once'?j.config.at:now+j.config.periodMs;this.schedule(j);
+    j.enabled=true;j.error='';j.delivered=0;j.status='scheduled';j.generation++;j.nextAt=j.config.mode==='once'?j.config.at:now+j.config.periodMs;this.schedule(j);
   }
   schedule(j){
     if(!j.enabled||this.closing)return;
@@ -148,25 +151,40 @@ class ScheduleManager extends EventEmitter {
   async tick(j){
     if(!j.enabled||this.closing)return;
     const now=this.clock(),due=j.nextAt;if(now<due){this.schedule(j);return;}
-    if(now-due>3000){j.enabled=false;j.status='missed';j.nextAt=null;j.error='已错过发送时间，请重新设置；未补发';this.publish();return;}
+    const firstDeadline=due+START_GRACE_MS;
+    if(now>=firstDeadline){j.enabled=false;j.status='missed';j.nextAt=null;j.error='已超过发送时间 60 秒，未补发。请重新设置时间。';this.publish();return;}
     const generation=j.generation;j.nextAt=null;j.status='waiting';
     const channel=this.broker.channel({onWait:()=>{if(j.generation===generation){j.status='waiting';this.publish();}},onActive:()=>{if(j.generation===generation){j.status='running';this.publish();}}});
-    const queue=new SendQueue(channel);j.queue=queue;this.publish();
+    const queue=new SendQueue(channel,{clock:this.clock});j.queue=queue;this.publish();
     queue.on('state',event=>{
       if(!['completed','failed','stopped'].includes(event.type)||j.generation!==generation)return;
       j.queue=null;
       if(event.type==='completed'){
         j.count++;j.lastAt=this.clock();
         j.enabled=false;j.status='completed';j.nextAt=null;
-      }else if(event.type==='failed'){j.enabled=false;j.status='failed';j.error=event.error+'；已停止，不自动重试';j.nextAt=null;}
+      }else if(event.type==='failed'){
+        j.enabled=false;j.status=event.total===0&&this.clock()>=firstDeadline&&['none',undefined].includes(event.delivery?.body)?'missed':'failed';
+        j.error=event.error+'。已停止，不自动重试。';j.nextAt=null;
+      }
+      this.keepProgress(j,event);
       this.publish();
     });
-    try{queue.start({commands:j.config.commands,targetId:j.target.id,interval:j.config.commandInterval,characterInterval:j.config.characterInterval,rounds:1,enter:j.config.enter});}
+    try{queue.start({commands:j.config.commands,targetId:j.target.id,interval:j.config.commandInterval,characterInterval:j.config.characterInterval,rounds:1,enter:j.config.enter,firstDeadline});}
     catch(error){j.queue=null;j.enabled=false;j.status='failed';j.error=error.message;j.nextAt=null;this.publish();}
+  }
+  keepProgress(j,event){
+    if(!event)return;
+    j.delivered=event.total;
+    if(event.type==='completed')return;
+    const {body,bodyBytes,enterStatus}=event.delivery||{};
+    j.requiresReview=event.total>0||(body!==undefined&&body!=='none')||enterStatus==='uncertain';
+    if(j.requiresReview)j.error=[j.error,`已投递 ${event.total} 条`,
+      body==='partial'?`当前行已写入 ${bodyBytes} 字节正文，未写入 CR`:body==='uncertain'||enterStatus==='uncertain'?'当前行写入结果未知':null,
+      '请核对并保存剩余命令'].filter(Boolean).join(' · ');
   }
   async halt(j){
     j.enabled=false;j.generation++;if(j.timer!==null)this.clearTimer(j.timer);j.timer=null;j.nextAt=null;
-    const queue=j.queue;j.queue=null;if(queue)await queue.stop();j.status=j.target?'paused':'unbound';
+    const queue=j.queue;j.queue=null;if(queue)this.keepProgress(j,await queue.stop());j.status=j.target?'paused':'unbound';
   }
   action(id,action){return this.change(async()=>{const j=this.get(id);if(action==='start'){if(!j.enabled){this.arm(j);}}else if(action==='pause')await this.halt(j);else if(action==='delete'){
     await this.halt(j);await this.metadata(()=>this.jobs.delete(id));if(j.target)this.backend.release(j.target.id);return this.snapshot();

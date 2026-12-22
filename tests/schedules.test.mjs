@@ -39,6 +39,17 @@ test('cancelling pending prepare waits for it and restores before granting foreg
 test('finish failure still waits for native cleanup before another command',async()=>{
  const f=fixture(false),gate=deferred();f.backend.prepare=async()=>{await gate.promise;return {};};let count=0;f.backend.finish=()=>{if(count++===0)throw Error('finish failed');};const a=f.broker.channel();const p=a.prepare('A');const rejected=assert.rejects(p,/取消/);await delay(2);const finish=a.finish('A');const finishError=assert.rejects(finish,/finish failed/);await delay(5);assert.equal(f.broker.held.size,2);gate.resolve();await rejected;await finishError;assert.equal(f.broker.held.size,0);
 });
+
+test('a scheduled first line expires while a foreground resource remains held',async()=>{
+  const f=fixture(false);
+  const holder=f.broker.channel(),scheduled=f.broker.channel();
+  const active=await holder.prepare('A');
+  await assert.rejects(scheduled.prepare('B',undefined,{expiresAt:Date.now()+30}),/等待期限/);
+  await scheduled.finish('B');
+  assert.equal(f.broker.waiters.length,0);
+  assert.deepEqual([...f.active],['A']);
+  await holder.finish('A',active);
+});
 test('countdowns send one frozen round to each independent target, pause and restart reset the wait',async()=>{
  const f=fixture(),m=f.manager;
  try{
@@ -61,7 +72,7 @@ test('absolute and countdown schedules fire once and both reject missed times wi
  let now=10000;const f2=fixture();const m2=new ScheduleManager({backend:f2.backend,broker:f2.broker,clock:()=>now,setTimer:()=>1,clearTimer:()=>{}});
  try{
   for(const mode of ['countdown','once']){await m2.save({commands:[mode],mode,periodMs:100,at:now+100,start:true},{id:mode,name:mode});}
-  now+=20000;for(const j of m2.jobs.values()){await m2.tick(j);assert.equal(j.count,0);assert.equal(j.nextAt,null);assert.equal(j.enabled,false);assert.equal(j.status,'missed');}assert.equal(f2.writes.length,0);
+  now+=65000;for(const j of m2.jobs.values()){await m2.tick(j);assert.equal(j.count,0);assert.equal(j.nextAt,null);assert.equal(j.enabled,false);assert.equal(j.status,'missed');}assert.equal(f2.writes.length,0);
  }finally{await m2.stopAll();}
 });
 test('restart migrates old intervals to paused one-shot countdowns, never restoring target handles',async()=>{

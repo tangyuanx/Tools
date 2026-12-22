@@ -43,6 +43,11 @@ public sealed class CmdSessionLifetime : IDisposable {
 '@
 $targets = @{}
 function Runtime-Key($element) { return ($element.GetRuntimeId() -join ':') }
+function Throw-InputWait($message) {
+    $exception = [System.InvalidOperationException]::new($message)
+    $exception.Data['terminalCode'] = 'UIA_WAIT'
+    throw $exception
+}
 function In-Root($element, $rootRuntime) {
     for ($depth = 0; $null -ne $element -and $depth -lt 48; $depth++) {
         if ((Runtime-Key $element) -eq $rootRuntime) { return $true }
@@ -60,7 +65,7 @@ function Checked-Session($targetId, $select = $false) {
         $pattern = $null
         if (-not $tab.element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { throw '无法验证绑定的会话，请重新绑定' }
         if (-not $pattern.Current.IsSelected -and $select) { $pattern.Select() }
-        if (-not $pattern.Current.IsSelected) { throw '会话已切换，已停止投递' }
+        if (-not $pattern.Current.IsSelected) { Throw-InputWait '会话已切换，已停止投递' }
     }
     return $target
 }
@@ -79,13 +84,15 @@ function Checked-Element($targetId) {
     if (-not $targets.ContainsKey($targetId)) { throw '目标输入区已失效，请重新绑定' }
     $target = $targets[$targetId]
     $current = $target.element.Current
-    if ($current.ProcessId -ne $target.processId -or -not $current.IsEnabled -or $current.IsOffscreen -or (Runtime-Key $target.element) -ne $target.runtime) {
+    if ($current.ProcessId -ne $target.processId -or -not $current.IsEnabled -or (Runtime-Key $target.element) -ne $target.runtime) {
         throw '目标输入区已关闭或不可输入，请重新绑定'
     }
+    if ($current.IsOffscreen) { Throw-InputWait '目标输入区当前不可见' }
     if ($null -ne $target.screen) {
         $screen = $target.screen.Current
         $value = $target.element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        if ($screen.IsOffscreen -or -not $screen.IsEnabled -or $screen.ClassName -ne 'xterm-screen' -or
+        if ($screen.IsOffscreen) { Throw-InputWait '目标输入区当前不可见' }
+        if (-not $screen.IsEnabled -or $screen.ClassName -ne 'xterm-screen' -or
             (Runtime-Key $target.screen) -ne $target.screenRuntime -or -not (In-Root $target.element $target.screenRuntime) -or
             $current.ClassName -ne 'xterm-helper-textarea' -or -not $current.IsKeyboardFocusable -or $value.Current.IsReadOnly) {
             throw '绑定的终端输入区已失效，请重新绑定'
@@ -189,13 +196,16 @@ while ($null -ne ($line = [Console]::ReadLine())) {
                 if ($null -eq $target.element) { $result = $true; break }
                 $element = Checked-Element $request.targetId
                 $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-                if ($null -eq $focused -or (Runtime-Key $focused) -ne (Runtime-Key $element)) { throw '目标输入区的焦点已改变，已停止投递' }
+                if ($null -eq $focused -or (Runtime-Key $focused) -ne (Runtime-Key $element)) { Throw-InputWait '目标输入区的焦点已改变，已停止投递' }
                 $result = $true
             }
             default { throw '未知的控件请求' }
         }
         $response = @{ id = $request.id; ok = $true; value = $result }
-    } catch { $response = @{ id = $request.id; ok = $false; error = $_.Exception.Message; code = $errorCode } }
+    } catch {
+        $code = if ($_.Exception.Data['terminalCode']) { $_.Exception.Data['terminalCode'] } else { $errorCode }
+        $response = @{ id = $request.id; ok = $false; error = $_.Exception.Message; code = $code }
+    }
     [Console]::WriteLine(($response | ConvertTo-Json -Compress -Depth 5))
 }
 
