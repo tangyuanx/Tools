@@ -21,6 +21,7 @@ function fixture(){
   const visible=h=>{for(;h;h=parent(h))if(nodes.get(h).hidden)return 0;return 1;};
   const f={
     GetCursorPos:p=>(Object.assign(p,s.point),1),SetCursorPos:()=>{throw Error('must not move cursor');},
+    GetPhysicalCursorPos:p=>(Object.assign(p,s.point),1),WindowFromPhysicalPoint:()=>s.hit,
     WindowFromPoint:()=>s.hit,GetAncestor:()=>1,GetParent:parent,
     GetWindowThreadProcessId:(h,out)=>(out[0]=nodes.get(h).pid,out[0]===456?8:7),
     IsWindow:h=>+(s.alive&&nodes.has(h)),IsWindowEnabled:()=>1,IsWindowVisible:visible,IsChild:child,
