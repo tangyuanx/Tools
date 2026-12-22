@@ -198,13 +198,12 @@ try{
   assert.match(await readFile(second,'utf8'),/^echo added\n/);
   const savedSecond=await editor.inputValue();
   await editor.fill(savedSecond+'# 自动保存 · 最新编辑\n');
+  const dirtySecond=secondRow.locator('.d-dirty');
+  await dirtySecond.waitFor({state:'visible'});
   await treeFile('台架巡检.txt').click();
   await page.waitForFunction(()=>document.querySelector('#fileName').textContent==='台架巡检.txt');
-  const switchDeadline=Date.now()+5000;
-  while(!(await readFile(second,'utf8')).includes('# 自动保存 · 最新编辑')){
-    assert.ok(Date.now()<switchDeadline,'切换文件后自动保存未完成');
-    await new Promise(resolve=>setTimeout(resolve,25));
-  }
+  await dirtySecond.waitFor({state:'hidden',timeout:5000});
+  assert.equal(await readFile(second,'utf8'),savedSecond+'# 自动保存 · 最新编辑\n');
   await treeFile('校验清单.txt').click();
   await writeFile(second,'external edit\n');
   await editor.fill(savedSecond);
@@ -513,6 +512,7 @@ try{
   assert.equal(await commandTarget.isDisabled(),true);
   assert.equal(await editTarget.isDisabled(),true);
   assert.equal(await sendSettings.isDisabled(),true);
+  assert.equal(await editor.isEditable(),true);
   assert.deepEqual((await queue()).commands,['echo "设备状态"','echo "检查"']);
   assert.equal((await queue()).targetId,'suite-target');
   assert.equal((await queue()).rounds,1);
@@ -522,7 +522,8 @@ try{
   await footer.getByRole('button',{name:'停止',exact:true}).click();
   await send.waitFor();
   assert.equal(await progress.isHidden(),true);
-  assert.equal(await warning.isHidden(),true);
+  await warning.getByText(/投递停止.*已投递 0 条/).waitFor();
+  await page.locator('#dismissDeliveryStatus').click();
   await openDeliveryMenu();
   await page.locator('#repeatButton').click();
   assert.equal(await page.locator('#repeatButton').getAttribute('aria-pressed'),'true');
